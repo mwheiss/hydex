@@ -2502,6 +2502,7 @@ fn preserves_compaction_only_turn() {
             window_id: None,
             compaction_response_id: None,
             latest_token_usage_record: None,
+            remote_compaction_model: None,
             resume_metadata: None,
         })),
         RolloutItem::EventMsg(turn_completed("turn-compact")),

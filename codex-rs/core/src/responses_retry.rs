@@ -57,6 +57,12 @@ pub(crate) struct ResponsesStreamRetryState {
     connection_retry_delay: Duration,
 }
 
+impl ResponsesStreamRetryState {
+    pub(crate) fn has_retried(&self) -> bool {
+        self.retries > 0 || self.connection_retries > 0
+    }
+}
+
 impl Default for ResponsesStreamRetryState {
     fn default() -> Self {
         Self {

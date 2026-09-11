@@ -23,7 +23,16 @@ use crate::hook_runtime::PostCompactHookOutcome;
 use crate::hook_runtime::PreCompactHookOutcome;
 use crate::hook_runtime::run_post_compact_hooks;
 use crate::hook_runtime::run_pre_compact_hooks;
+#[cfg(test)]
+use crate::local_output_validation::CheapValidationOutcome;
+use crate::local_output_validation::LocalOutputKind;
+use crate::local_output_validation::LocalOutputValidationResult;
+#[cfg(test)]
+use crate::local_output_validation::cheap_validate_local_output_with_context;
+use crate::local_output_validation::retry_temperature_after_greedy_local_call;
+use crate::local_output_validation::validate_local_output_with_model;
 use crate::responses_metadata::CodexResponsesMetadata;
+use crate::responses_metadata::CodexResponsesRequestKind;
 use crate::responses_metadata::CompactionTurnMetadata;
 use crate::responses_retry::ResponsesStreamRequest;
 use crate::responses_retry::ResponsesStreamRetryState;
@@ -67,6 +76,11 @@ use codex_user_input::ResolvedUserInput;
 use codex_utils_output_truncation::approx_token_count;
 use tracing::error;
 
+use codex_config::config_toml::ModelOffloadCompactionLocalHandoffRole;
+use codex_config::config_toml::ModelOffloadCompactionPolicy;
+use codex_model_provider_info::ModelProviderInfo;
+
+pub use codex_prompts::ASSISTANT_STATE_LOCAL_COMPACTION_PROMPT;
 pub use codex_prompts::SUMMARIZATION_PROMPT;
 pub use codex_prompts::SUMMARY_PREFIX;
 const COMPACT_USER_MESSAGE_MAX_TOKENS: usize = 20_000;
@@ -87,6 +101,7 @@ pub(crate) struct CompactedHistoryMetadata {
     pub(crate) compaction_response_id: Option<String>,
     pub(crate) compaction_model_hash: Option<String>,
     pub(crate) reviewer_compaction_hash: Option<String>,
+    pub(crate) remote_compaction_model: Option<String>,
 }
 
 /// Renders the window prefix and ordinary context with their comparison baseline.
@@ -123,6 +138,35 @@ fn assemble_compaction_history(
         .collect()
 }
 
+pub(crate) fn should_use_remote_compact_task(provider: &ModelProviderInfo) -> bool {
+    provider.is_openai()
+        || provider.is_amazon_bedrock()
+        || codex_api::is_azure_responses_provider(&provider.name, provider.base_url.as_deref())
+}
+
+pub(crate) fn remote_compaction_model_provenance(
+    local_offload_provider: Option<&ModelProviderInfo>,
+    model_slug: &str,
+) -> Option<String> {
+    local_offload_provider.map(|_| model_slug.to_string())
+}
+
+pub(crate) fn should_use_remote_compact_task_with_offload_policy(
+    provider: &ModelProviderInfo,
+    offload_ever_used: bool,
+    effective_model_offload_enabled: bool,
+    offload_compaction_policy: ModelOffloadCompactionPolicy,
+) -> bool {
+    if effective_model_offload_enabled
+        && offload_ever_used
+        && offload_compaction_policy == ModelOffloadCompactionPolicy::Local
+    {
+        return false;
+    }
+
+    should_use_remote_compact_task(provider)
+}
+
 pub(crate) async fn run_inline_auto_compact_task(
     sess: Arc<Session>,
     step_context: Arc<StepContext>,
@@ -131,13 +175,12 @@ pub(crate) async fn run_inline_auto_compact_task(
     reason: CompactionReason,
     phase: CompactionPhase,
 ) -> CodexResult<bool> {
-    let prompt = step_context
-        .turn
-        .config
-        .compact_prompt
-        .as_deref()
-        .unwrap_or(SUMMARIZATION_PROMPT)
-        .to_string();
+    let local_handoff_role = compaction_handoff_role(
+        &step_context.turn,
+        sess.services.model_client.effective_model_offload_compaction_policy()
+            == ModelOffloadCompactionPolicy::Local,
+    );
+    let prompt = local_compaction_prompt(&step_context.turn, local_handoff_role).to_owned();
     let input = vec![ResolvedUserInput::text(prompt)];
 
     run_compact_task_inner(
@@ -177,6 +220,48 @@ pub(crate) async fn run_compact_task(
     )
     .await?;
     Ok(())
+}
+
+pub(crate) fn local_compaction_prompt(
+    turn_context: &TurnContext,
+    local_handoff_role: ModelOffloadCompactionLocalHandoffRole,
+) -> &str {
+    turn_context
+        .config
+        .compact_prompt
+        .as_deref()
+        .unwrap_or(match local_handoff_role {
+            ModelOffloadCompactionLocalHandoffRole::UserSummary => SUMMARIZATION_PROMPT,
+            ModelOffloadCompactionLocalHandoffRole::AssistantState => {
+                ASSISTANT_STATE_LOCAL_COMPACTION_PROMPT
+            }
+        })
+}
+
+fn local_compaction_summary_text(
+    summary_suffix: &str,
+    local_handoff_role: ModelOffloadCompactionLocalHandoffRole,
+) -> String {
+    match local_handoff_role {
+        ModelOffloadCompactionLocalHandoffRole::UserSummary => {
+            format!("{SUMMARY_PREFIX}\n{summary_suffix}")
+        }
+        ModelOffloadCompactionLocalHandoffRole::AssistantState => summary_suffix.to_string(),
+    }
+}
+
+fn compaction_handoff_role(
+    turn_context: &TurnContext,
+    compaction_routes_local: bool,
+) -> ModelOffloadCompactionLocalHandoffRole {
+    if compaction_routes_local {
+        turn_context
+            .config
+            .model_offload
+            .compaction_local_handoff_role
+    } else {
+        ModelOffloadCompactionLocalHandoffRole::UserSummary
+    }
 }
 
 async fn run_compact_task_inner(
@@ -287,6 +372,23 @@ async fn run_compact_task_inner_impl(
     }
     let (initial_input_for_turn, _) =
         ResolvedUserInput::into_message(&input, LocalImagePreparation::Process);
+    let mut client_session = sess.services.model_client.new_session();
+    let responses_metadata = sess
+        .compaction_responses_metadata(&step_context, compaction_metadata)
+        .await;
+    let compaction_routes_local = client_session.is_local_offload_route_for(&responses_metadata);
+    let local_handoff_role = compaction_handoff_role(&turn_context, compaction_routes_local);
+    let validation_metadata = turn_context.turn_metadata_state.to_responses_metadata(
+        sess.installation_id.clone(),
+        responses_metadata.window_id.clone(),
+        CodexResponsesRequestKind::LocalOutputValidation,
+    );
+    let generation_retries = turn_context
+        .config
+        .model_offload
+        .validation
+        .generation_retries;
+    let mut generation_attempts = 0;
 
     let mut history = sess.clone_history().await;
     let input_goal_ids = UserGoalUpdate::message_ids(history.raw_items());
@@ -305,129 +407,198 @@ async fn run_compact_task_inner_impl(
         fallback_instructions.text.clear();
     }
 
-    let mut retry_state = ResponsesStreamRetryState::default();
-    let mut audio_retries = 0;
-    let budget_audio =
-        crate::compact_audio::applies(&turn_context, &turn_context.model_info().input_modalities);
-    // Reuse one client session so turn-scoped state (sticky routing and websocket incremental
-    // request tracking) survives retries within this compact turn.
-    let mut client_session = sess.services.model_client.new_session();
-    let compaction_response = loop {
-        // Clone is required because of the loop
-        let mut turn_input = history
-            .clone()
-            .for_prompt_annotated(
-                &turn_context.model_info().input_modalities,
-                sess.services.image_store.as_ref(),
-            )
-            .await;
-        if budget_audio {
-            crate::compact_audio::trim_request(&mut turn_input, &history.file_audio_durations);
-        }
-        let (mut turn_input, mut metadata): (Vec<_>, Vec<_>) = turn_input
-            .into_iter()
-            .map(|entry| (entry.item, entry.metadata))
-            .unzip();
-        sess.services
-            .executed_tool_calls
-            .attach_to_compaction_prompt(&mut turn_input);
-        let turn_input_len = turn_input.len();
-        let base_instructions = if turn_input
-            .iter()
-            .any(|item| BaseInstructionsFragment::text_from_item(item).is_some())
-        {
-            BaseInstructions {
-                text: String::new(),
-                provenance: None,
-            }
-        } else {
-            fallback_instructions.clone()
-        };
-        let prompt = Prompt {
-            input: turn_input,
-            base_instructions,
-            prompt_cache_ttl: turn_context.prompt_cache_ttl,
-            cyber_access_program: turn_context.cyber_access_program,
-            ..Default::default()
-        };
-        let responses_metadata = sess
-            .compaction_responses_metadata(&step_context, compaction_metadata)
-            .await;
-        let mut prompt = Arc::new(prompt);
-        let attempt_result = loop {
-            let result = drain_to_completed(
-                &mut request,
-                &sess,
-                &step_context,
-                &mut client_session,
-                &responses_metadata,
-                &prompt,
-                compaction_metadata.phase(),
-            )
-            .await;
-            if budget_audio
-                && let Err(error) = &result
-                && crate::compact_audio::retry_compaction(
-                    error.details(),
-                    &mut audio_retries,
-                    turn_context.history_sequence_at_start,
-                    &mut Arc::make_mut(&mut prompt).input,
-                    &mut metadata,
+    let (compaction_response, summary_suffix, summary_text) = loop {
+        let mut retry_state = ResponsesStreamRetryState::default();
+        let mut audio_retries = 0;
+        let budget_audio =
+            crate::compact_audio::applies(&turn_context, &turn_context.model_info().input_modalities);
+        let compaction_response = loop {
+            // Clone is required because of the loop
+            let mut turn_input = history
+                .clone()
+                .for_prompt_annotated(
+                    &turn_context.model_info().input_modalities,
+                    sess.services.image_store.as_ref(),
                 )
+                .await;
+            if budget_audio {
+                crate::compact_audio::trim_request(&mut turn_input, &history.file_audio_durations);
+            }
+            let (mut turn_input, mut metadata): (Vec<_>, Vec<_>) = turn_input
+                .into_iter()
+                .map(|entry| (entry.item, entry.metadata))
+                .unzip();
+            sess.services
+                .executed_tool_calls
+                .attach_to_compaction_prompt(&mut turn_input);
+            let turn_input_len = turn_input.len();
+            let base_instructions = if turn_input
+                .iter()
+                .any(|item| BaseInstructionsFragment::text_from_item(item).is_some())
             {
-                client_session.discard_websocket_continuation("audio_retry");
-                continue;
-            }
-            break result;
-        };
-
-        match attempt_result {
-            Ok(response) => {
-                break response;
-            }
-            Err(e) if matches!(e.details(), CodexErrorDetails::ContextWindowExceeded) => {
-                if turn_input_len > 1 {
-                    // Trim from the beginning to preserve cache (prefix-based) and keep recent messages intact.
-                    error!(
-                        "Context window exceeded while compacting; removing oldest history item. Error: {e}"
-                    );
-                    history.remove_first_item();
-                    retry_state = ResponsesStreamRetryState::default();
-                    continue;
+                BaseInstructions {
+                    text: String::new(),
+                    provenance: None,
                 }
-                sess.set_total_tokens_full(turn_context.as_ref()).await;
-                return Err(e);
-            }
-            Err(e) => {
-                handle_response_stream_error(
-                    &mut retry_state,
-                    e,
-                    &mut client_session,
+            } else {
+                fallback_instructions.clone()
+            };
+            let prompt = Prompt {
+                temperature: if compaction_routes_local && generation_attempts > 0 {
+                    Some(
+                        turn_context
+                            .config
+                            .model_offload
+                            .validation
+                            .retry_temperature,
+                    )
+                } else if compaction_routes_local && retry_state.has_retried() {
+                    retry_temperature_after_greedy_local_call(
+                        turn_context
+                            .config
+                            .model_offload
+                            .validation
+                            .compaction_temperature,
+                        turn_context
+                            .config
+                            .model_offload
+                            .validation
+                            .retry_temperature,
+                    )
+                } else {
+                    None
+                },
+                input: turn_input,
+                base_instructions,
+                prompt_cache_ttl: turn_context.prompt_cache_ttl,
+                cyber_access_program: turn_context.cyber_access_program,
+                ..Default::default()
+            };
+            let responses_metadata = sess
+                .compaction_responses_metadata(&step_context, compaction_metadata)
+                .await;
+            let mut prompt = Arc::new(prompt);
+            let attempt_result = loop {
+                let result = drain_to_completed(
+                    &mut request,
                     &sess,
                     &step_context,
-                    ResponsesStreamRequest::LocalCompaction(compaction_metadata.phase()),
+                    &mut client_session,
+                    &responses_metadata,
+                    &prompt,
+                    compaction_metadata.phase(),
+                    compaction_routes_local,
                 )
-                .or_cancel(&step_context.turn_cancellation)
-                .await??;
+                .await;
+                if budget_audio
+                    && let Err(error) = &result
+                    && crate::compact_audio::retry_compaction(
+                        error.details(),
+                        &mut audio_retries,
+                        turn_context.history_sequence_at_start,
+                        &mut Arc::make_mut(&mut prompt).input,
+                        &mut metadata,
+                    )
+                {
+                    client_session.discard_websocket_continuation("audio_retry");
+                    continue;
+                }
+                break result;
+            };
+
+            match attempt_result {
+                Ok(response) => {
+                    break response;
+                }
+                Err(e) if matches!(e.details(), CodexErrorDetails::ContextWindowExceeded) => {
+                    if turn_input_len > 1 {
+                        // Trim from the beginning to preserve cache (prefix-based) and keep recent messages intact.
+                        error!(
+                            "Context window exceeded while compacting; removing oldest history item. Error: {e}"
+                        );
+                        history.remove_first_item();
+                        retry_state = ResponsesStreamRetryState::default();
+                        continue;
+                    }
+                    sess.set_total_tokens_full(turn_context.as_ref()).await;
+                    return Err(e);
+                }
+                Err(e) => {
+                    handle_response_stream_error(
+                        &mut retry_state,
+                        e,
+                        &mut client_session,
+                        &sess,
+                        &step_context,
+                        ResponsesStreamRequest::LocalCompaction(compaction_metadata.phase()),
+                    )
+                    .or_cancel(&step_context.turn_cancellation)
+                    .await??;
+                }
+            }
+        };
+        let summary_suffix = if compaction_routes_local
+            || matches!(compaction_metadata.phase(), CompactionPhase::PostTurn)
+        {
+            get_last_assistant_message_from_turn(compaction_response.output.iter())
+                .unwrap_or_default()
+        } else {
+            get_last_assistant_message_from_turn(sess.clone_history().await.raw_items())
+                .unwrap_or_default()
+        };
+        if matches!(compaction_metadata.phase(), CompactionPhase::PostTurn)
+            && summary_suffix.trim().is_empty()
+        {
+            return Err(CodexErr::Stream(
+                "Post-turn compaction completed without an assistant summary".to_string(),
+            ));
+        }
+        let summary_text = local_compaction_summary_text(&summary_suffix, local_handoff_role);
+        match validate_local_compaction_payload_with_model(
+            turn_context.as_ref(),
+            &mut client_session,
+            &validation_metadata,
+            &summary_text,
+            compaction_routes_local,
+        )
+        .await?
+        {
+            LocalOutputValidationResult::Accepted | LocalOutputValidationResult::Disabled => {
+                break (compaction_response, summary_suffix, summary_text);
+            }
+            LocalOutputValidationResult::Rejected(reason)
+                if generation_attempts < generation_retries =>
+            {
+                generation_attempts += 1;
+                tracing::warn!(
+                    "local compaction output rejected by sanity validator; retrying generation ({generation_attempts}/{generation_retries}): {reason}"
+                );
+            }
+            LocalOutputValidationResult::Rejected(reason) => {
+                return Err(report_local_compaction_validation_error(
+                    sess.as_ref(),
+                    turn_context.as_ref(),
+                    format!("Local compaction output failed sanity validation: {reason}"),
+                )
+                .await);
+            }
+            LocalOutputValidationResult::ValidationUnavailable(reason) => {
+                return Err(report_local_compaction_validation_error(
+                    sess.as_ref(),
+                    turn_context.as_ref(),
+                    format!("Local compaction output validation unavailable: {reason}"),
+                )
+                .await);
             }
         }
     };
 
     let history_snapshot = sess.clone_history().await;
-    let summary_suffix = if matches!(compaction_metadata.phase(), CompactionPhase::PostTurn) {
-        get_last_assistant_message_from_turn(compaction_response.output.iter())
-            .filter(|summary| !summary.trim().is_empty())
-            .ok_or_else(|| {
-                CodexErr::Stream(
-                    "Post-turn compaction completed without an assistant summary".to_string(),
-                )
-            })?
-    } else {
-        get_last_assistant_message_from_turn(history_snapshot.raw_items()).unwrap_or_default()
-    };
-    let summary_text = format!("{SUMMARY_PREFIX}\n{summary_suffix}");
-
-    let mut new_history = build_compacted_history(&history_snapshot, &summary_text);
+    let mut new_history = build_compacted_history_with_handoff_role(
+        &history_snapshot,
+        &summary_text,
+        local_handoff_role,
+    );
     if let Some(summary_item) = new_history.last_mut() {
         // This replacement history skips `record_conversation_items`; only the appended summary
         // belongs to this compaction turn.
@@ -479,7 +650,7 @@ async fn run_compact_task_inner_impl(
     }
     sess.replace_compacted_history(
         new_history,
-        replacement_step_context.to_turn_context_item(),
+        sess.turn_context_item(&replacement_step_context),
         world_state_baseline,
         /*rejected_audio_file_ids*/ Default::default(),
         CompactedHistoryMetadata {
@@ -490,6 +661,7 @@ async fn run_compact_task_inner_impl(
             compaction_response_id: Some(compaction_response.response_id),
             compaction_model_hash: turn_context.model_info().comp_hash.clone(),
             reviewer_compaction_hash: None,
+            remote_compaction_model: None,
         },
     )
     .await;
@@ -499,6 +671,68 @@ async fn run_compact_task_inner_impl(
     sess.emit_turn_item_completed(&turn_context, compaction_item)
         .await;
     Ok(summary_suffix)
+}
+
+async fn report_local_compaction_validation_error(
+    sess: &Session,
+    turn_context: &TurnContext,
+    message: String,
+) -> CodexErr {
+    let err = CodexErr::InvalidRequest(message);
+    sess.track_turn_codex_error(turn_context, &err);
+    sess.send_event(
+        turn_context,
+        EventMsg::Error(err.to_error_event(/*message_prefix*/ None)),
+    )
+    .await;
+    err
+}
+
+#[cfg(test)]
+fn validate_local_compaction_payload(
+    turn_context: &TurnContext,
+    summary_text: &str,
+) -> CodexResult<()> {
+    match cheap_validate_local_output_with_context(
+        &turn_context.config.model_offload.validation,
+        LocalOutputKind::CompactionPayload,
+        summary_text,
+        turn_context.config.model_offload.context.context_window,
+    ) {
+        CheapValidationOutcome::Pass | CheapValidationOutcome::Disabled => {}
+        CheapValidationOutcome::Reject(reason) => {
+            return Err(CodexErr::InvalidRequest(format!(
+                "Local compaction output failed sanity validation: {reason}"
+            )));
+        }
+    }
+    Ok(())
+}
+
+async fn validate_local_compaction_payload_with_model(
+    turn_context: &TurnContext,
+    client_session: &mut ModelClientSession,
+    responses_metadata: &CodexResponsesMetadata,
+    summary_text: &str,
+    compaction_routes_local: bool,
+) -> CodexResult<LocalOutputValidationResult> {
+    if !compaction_routes_local {
+        return Ok(LocalOutputValidationResult::Disabled);
+    }
+    validate_local_output_with_model(
+        &turn_context.config.model_offload.validation,
+        LocalOutputKind::CompactionPayload,
+        summary_text,
+        client_session,
+        turn_context.model_info().as_ref(),
+        &turn_context.session_telemetry,
+        turn_context.reasoning_effort().cloned(),
+        turn_context.reasoning_summary(),
+        turn_context.config.service_tier.clone(),
+        responses_metadata,
+        client_session.local_offload_context_window(),
+    )
+    .await
 }
 
 pub(crate) struct CompactionAnalyticsAttempt {
@@ -758,12 +992,25 @@ pub(crate) fn build_compacted_history(
     history: &ContextManager,
     summary_text: &str,
 ) -> Vec<ResponseItemEnvelope> {
+    build_compacted_history_with_handoff_role(
+        history,
+        summary_text,
+        ModelOffloadCompactionLocalHandoffRole::UserSummary,
+    )
+}
+
+fn build_compacted_history_with_handoff_role(
+    history: &ContextManager,
+    summary_text: &str,
+    local_handoff_role: ModelOffloadCompactionLocalHandoffRole,
+) -> Vec<ResponseItemEnvelope> {
     build_compacted_history_with_limit(
         &ActiveInputContext::from_history(history),
         history.annotated_items(),
         summary_text,
         COMPACT_USER_MESSAGE_MAX_TOKENS,
         &history.file_audio_durations,
+        local_handoff_role,
     )
 }
 
@@ -773,6 +1020,7 @@ fn build_compacted_history_with_limit(
     summary_text: &str,
     max_tokens: usize,
     audio_durations: &FileAudioDurations,
+    local_handoff_role: ModelOffloadCompactionLocalHandoffRole,
 ) -> Vec<ResponseItemEnvelope> {
     // An injected user message can qualify under both budgets. Its position
     // identifies the occurrence even if another message has the same client ID.
@@ -882,9 +1130,19 @@ fn build_compacted_history_with_limit(
         summary_text.to_string()
     };
 
-    history.push(ResponseItemEnvelope::new(ContextualUserFragment::into(
-        CompactionSummary::new(summary_text),
-    )));
+    let summary_item = match local_handoff_role {
+        ModelOffloadCompactionLocalHandoffRole::UserSummary => {
+            ContextualUserFragment::into(CompactionSummary::new(summary_text))
+        }
+        ModelOffloadCompactionLocalHandoffRole::AssistantState => ResponseItem::Message {
+            id: None,
+            role: "assistant".to_string(),
+            content: vec![ContentItem::OutputText { text: summary_text }],
+            phase: None,
+            internal_chat_message_metadata_passthrough: None,
+        },
+    };
+    history.push(ResponseItemEnvelope::new(summary_item));
 
     history
 }
@@ -902,6 +1160,7 @@ async fn drain_to_completed(
     responses_metadata: &CodexResponsesMetadata,
     prompt: &Arc<Prompt>,
     phase: CompactionPhase,
+    defer_output: bool,
 ) -> CodexResult<CompactionResponse> {
     let turn_context = step_context.turn.as_ref();
     let mut includes_reasoning = turn_context.model_info().use_responses_lite;
@@ -957,7 +1216,7 @@ async fn drain_to_completed(
                 usage_metadata,
                 ..
             }) => {
-                if !matches!(phase, CompactionPhase::PostTurn) {
+                if !defer_output && !matches!(phase, CompactionPhase::PostTurn) {
                     for item in std::mem::take(&mut output) {
                         sess.record_annotated_conversation_items(
                             turn_context,

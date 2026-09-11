@@ -18,8 +18,11 @@ use crate::tools::registry::RegisteredTool;
 use crate::tools::registry::ToolArgumentDiffConsumer;
 use crate::tools::registry::ToolExposure;
 use crate::tools::registry::ToolRegistry;
+use crate::tools::spec_plan::ToolWireTarget;
 #[cfg(test)]
 use crate::tools::spec_plan::finalize_tool_router;
+#[cfg(test)]
+use crate::tools::spec_plan::finalize_tool_router_for_wire;
 use crate::tools::spec_plan::is_hidden_by_code_mode_only;
 use crate::tools::spec_plan::is_native_agent_tool;
 use codex_otel::SessionTelemetry;
@@ -131,13 +134,15 @@ impl ToolRouter {
         registry: ToolRegistry,
         hosted_specs: Vec<ToolSpec>,
         tool_search_handler_cache: &ToolSearchHandlerCache,
+        wire_target: ToolWireTarget,
     ) -> Self {
-        finalize_tool_router(
+        finalize_tool_router_for_wire(
             turn_context,
             model_info,
             registry,
             hosted_specs,
             tool_search_handler_cache,
+            wire_target,
         )
         .expect("test tool registry should not contain duplicate tools")
     }

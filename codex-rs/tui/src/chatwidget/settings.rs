@@ -640,6 +640,7 @@ impl ChatWidget {
         self.current_cwd = cwd;
         self.set_model_provider(&settings.model_provider);
         self.set_daybreak_enabled(self.daybreak_enabled);
+        self.config.model_offload.runtime_override = settings.model_offload_override;
         if let Err(err) = self
             .config
             .permissions

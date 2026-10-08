@@ -441,7 +441,10 @@ impl HttpClientBuilder {
             TlsBackend::MacosRustls(config) => {
                 builder = builder.use_preconfigured_tls(Arc::unwrap_or_clone(config));
             }
-            TlsBackend::TransportDefault if self.tls.client_identity.is_none() => {}
+            TlsBackend::TransportDefault if self.tls.client_identity.is_none() => {
+                // Keep the native default independent of workspace HTTP/3 features.
+                builder = builder.use_native_tls();
+            }
             TlsBackend::Rustls | TlsBackend::TransportDefault => {
                 ensure_rustls_crypto_provider();
                 builder = builder.use_rustls_tls();

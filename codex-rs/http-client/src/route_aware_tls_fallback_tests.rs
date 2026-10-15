@@ -47,6 +47,10 @@ type SuccessfulTlsFallbackServer = (
 
 #[tokio::test]
 async fn default_pool_does_not_retry_a_native_tls_protocol_failure() {
+    if run_without_custom_ca_overrides("default_pool_does_not_retry_a_native_tls_protocol_failure")
+    {
+        return;
+    }
     let (url, attempts, stop_server) =
         spawn_protocol_version_rejection_server(/*maximum_attempts*/ 2)
             .expect("TLS rejection server should start");
@@ -78,6 +82,9 @@ async fn default_pool_does_not_retry_a_native_tls_protocol_failure() {
 
 #[tokio::test]
 async fn retries_a_native_tls_protocol_failure_once_with_rustls() {
+    if run_without_custom_ca_overrides("retries_a_native_tls_protocol_failure_once_with_rustls") {
+        return;
+    }
     let (url, attempts, stop_server) =
         spawn_protocol_version_rejection_server(/*maximum_attempts*/ 2)
             .expect("TLS rejection server should start");
@@ -120,6 +127,11 @@ async fn retries_a_native_tls_protocol_failure_once_with_rustls() {
 
 #[tokio::test]
 async fn retries_a_native_tls_failure_after_another_request_caches_rustls() {
+    if run_without_custom_ca_overrides(
+        "retries_a_native_tls_failure_after_another_request_caches_rustls",
+    ) {
+        return;
+    }
     let (url, attempts, stop_server) =
         spawn_protocol_version_rejection_server(/*maximum_attempts*/ 2)
             .expect("TLS rejection server should start");
@@ -180,6 +192,9 @@ async fn retries_a_native_tls_failure_after_another_request_caches_rustls() {
 
 #[tokio::test]
 async fn does_not_retry_a_cached_rustls_tls_protocol_failure() {
+    if run_without_custom_ca_overrides("does_not_retry_a_cached_rustls_tls_protocol_failure") {
+        return;
+    }
     let (url, attempts, stop_server) =
         spawn_protocol_version_rejection_server(/*maximum_attempts*/ 2)
             .expect("TLS rejection server should start");
@@ -217,11 +232,21 @@ async fn does_not_retry_a_cached_rustls_tls_protocol_failure() {
 
 #[tokio::test]
 async fn successful_rustls_fallback_replays_the_request_and_reuses_the_destination() {
+    if run_without_custom_ca_overrides(
+        "successful_rustls_fallback_replays_the_request_and_reuses_the_destination",
+    ) {
+        return;
+    }
     assert_tls_fallback_replay(/*private_body*/ false).await;
 }
 
 #[tokio::test]
 async fn private_body_recovers_with_rustls_without_following_the_redirect() {
+    if run_without_custom_ca_overrides(
+        "private_body_recovers_with_rustls_without_following_the_redirect",
+    ) {
+        return;
+    }
     assert_tls_fallback_replay(/*private_body*/ true).await;
 }
 
@@ -304,6 +329,11 @@ async fn assert_tls_fallback_replay(private_body: bool) {
 
 #[tokio::test]
 async fn retries_a_tls_protocol_failure_when_request_url_contains_certificate_markers() {
+    if run_without_custom_ca_overrides(
+        "retries_a_tls_protocol_failure_when_request_url_contains_certificate_markers",
+    ) {
+        return;
+    }
     let (url, attempts, stop_server) =
         spawn_protocol_version_rejection_server(/*maximum_attempts*/ 2)
             .expect("TLS rejection server should start");
@@ -336,6 +366,9 @@ async fn retries_a_tls_protocol_failure_when_request_url_contains_certificate_ma
 
 #[tokio::test]
 async fn does_not_retry_a_non_replayable_streaming_request() {
+    if run_without_custom_ca_overrides("does_not_retry_a_non_replayable_streaming_request") {
+        return;
+    }
     let (url, attempts, stop_server) =
         spawn_protocol_version_rejection_server(/*maximum_attempts*/ 2)
             .expect("TLS rejection server should start");
@@ -391,6 +424,37 @@ fn use_native_tls_for_direct_route(pool: &RouteAwareClientPool) {
         OutboundProxyRoute::Direct,
         TransportClient::new(client, RequestLogging::Enabled, http::HeaderMap::new()),
     );
+}
+
+// Native-first scenarios exercise transport defaults independently of inherited CA settings.
+// Use a fresh process with no custom-CA override, as the custom-CA tests do.
+fn run_without_custom_ca_overrides(test_name: &str) -> bool {
+    const ISOLATED_ENV: &str = "CODEX_HTTP_CLIENT_TLS_FALLBACK_ISOLATED";
+    if std::env::var_os(ISOLATED_ENV).is_some() {
+        assert!(std::env::var_os("CODEX_CA_CERTIFICATE").is_none());
+        assert!(std::env::var_os("SSL_CERT_FILE").is_none());
+        return false;
+    }
+    let output = std::process::Command::new(
+        std::env::current_exe().expect("test executable should be available"),
+    )
+    .arg("--exact")
+    .arg(format!(
+        "route_aware_client_pool::tls_fallback_tests::{test_name}"
+    ))
+    .arg("--nocapture")
+    .env_remove("CODEX_CA_CERTIFICATE")
+    .env_remove("SSL_CERT_FILE")
+    .env(ISOLATED_ENV, "1")
+    .output()
+    .expect("isolated TLS subprocess should run");
+    assert!(
+        output.status.success(),
+        "{test_name} failed without CA overrides\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr),
+    );
+    true
 }
 
 fn spawn_successful_tls_fallback_server() -> io::Result<SuccessfulTlsFallbackServer> {

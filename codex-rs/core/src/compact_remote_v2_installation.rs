@@ -234,7 +234,7 @@ async fn build_and_install_compaction(
             .collect();
         sess.replace_compacted_history(
             compacted_history,
-            replacement_step_context.to_turn_context_item(),
+            sess.turn_context_item(replacement_step_context),
             world_state_baseline,
             rejected_audio_file_ids,
             CompactedHistoryInstallation::Prefix(PrefixCompactionInstallation {
@@ -269,7 +269,14 @@ async fn build_and_install_compaction(
             window_ids,
             compaction_response_id: Some(compaction_response_id),
             compaction_model_hash: compaction_turn_context.model_info().comp_hash.clone(),
-            remote_compaction_model: crate::compact::remote_compaction_model_provenance(compaction_turn_context.config.model_offload.provider.as_ref(), &compaction_turn_context.model_info().slug),
+            remote_compaction_model: crate::compact::remote_compaction_model_provenance(
+                compaction_turn_context
+                    .config
+                    .model_offload
+                    .provider
+                    .as_ref(),
+                &compaction_turn_context.model_info().slug,
+            ),
             reviewer_compaction_hash,
         };
         if needs_start && defer_start {
@@ -278,7 +285,7 @@ async fn build_and_install_compaction(
         }
         sess.replace_compacted_history(
             new_history,
-            replacement_step_context.to_turn_context_item(),
+            sess.turn_context_item(replacement_step_context),
             world_state_baseline,
             rejected_audio_file_ids,
             installation,

@@ -800,7 +800,7 @@ fn build_model_visible_specs(
     let mut specs = Vec::new();
     for tool in registry.entries() {
         let exposure = tool.exposure;
-        if !is_directly_visible(turn_context, model_info, tool) {
+        if !is_directly_visible(turn_context, model_info, tool, wire_target) {
             continue;
         }
 
@@ -1061,12 +1061,14 @@ fn is_directly_visible(
     turn_context: &TurnContext,
     model_info: &ModelInfo,
     tool: &RegisteredTool,
+    wire_target: ToolWireTarget,
 ) -> bool {
     tool.exposure.is_direct()
         && !is_hidden_by_code_mode_only(
             effective_tool_mode(turn_context, model_info),
             &tool.runtime.tool_name(),
             tool.exposure,
+            wire_target,
         )
 }
 

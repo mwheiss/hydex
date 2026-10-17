@@ -5392,7 +5392,9 @@ impl Session {
         }
         let mut rollout_items = vec![RolloutItem::Compacted(Box::new(compacted_item))];
         if let Some(snapshot) = world_state_baseline {
-            rollout_items.push(RolloutItem::WorldState(WorldStateItem::full(snapshot.into_object())));
+            rollout_items.push(RolloutItem::WorldState(WorldStateItem::full(
+                snapshot.into_object(),
+            )));
         }
         if let Some(reference_context_item) = reference_context_item {
             rollout_items.push(RolloutItem::TurnContext(reference_context_item));

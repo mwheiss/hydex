@@ -980,7 +980,7 @@ fn build_model_visible_specs(
             && tool_name == ToolName::plain(TOOL_SEARCH_TOOL_NAME)
             && tool.exposure.is_direct()
             && matches!(tool.spec().as_ref(), ToolSpec::ToolSearch { .. });
-        let directly_visible = is_directly_visible(turn_context, model_info, tool);
+        let directly_visible = is_directly_visible(turn_context, model_info, tool, wire_target);
         if !directly_visible && !is_required_model_search {
             continue;
         }
@@ -1268,12 +1268,14 @@ fn is_directly_visible(
     turn_context: &TurnContext,
     model_info: &ModelInfo,
     tool: &RegisteredTool,
+    wire_target: ToolWireTarget,
 ) -> bool {
     tool.exposure.is_direct()
         && !is_hidden_by_code_mode_only(
             effective_tool_mode(turn_context, model_info),
             &tool.runtime.tool_name(),
             tool.exposure,
+            wire_target,
         )
 }
 

@@ -448,3 +448,30 @@ wire_api = "chat"
 
     assert!(err.to_string().contains("wire_api = \"chat\""));
 }
+
+#[test]
+fn full_local_config_preserves_explicit_memory_off_and_override_precedence() {
+    let mut config = super::ModelOffloadConfig {
+        enabled: true,
+        mode: ModelOffloadMode::Full,
+        memory_mode: ModelOffloadMemoryMode::Primary,
+        ..Default::default()
+    };
+    assert!(config.full_local_enabled());
+    assert_eq!(
+        config.effective_memory_mode(),
+        ModelOffloadMemoryMode::Local
+    );
+    config.memory_mode = ModelOffloadMemoryMode::Off;
+    assert_eq!(config.effective_memory_mode(), ModelOffloadMemoryMode::Off);
+    for runtime in [
+        ModelOffloadRuntimeOverride::ForceOn,
+        ModelOffloadRuntimeOverride::ForceOff,
+    ] {
+        config.runtime_override = Some(runtime);
+        assert!(!config.full_local_enabled());
+    }
+    config.enabled = false;
+    config.runtime_override = Some(ModelOffloadRuntimeOverride::ForceFull);
+    assert!(config.full_local_enabled());
+}

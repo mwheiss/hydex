@@ -5335,6 +5335,7 @@ impl Session {
             executor_hook_sources,
             mcp,
             tool_router,
+            dynamic_tools,
             loaded_agents_md,
         });
         if let Some(id) = preparation_id {

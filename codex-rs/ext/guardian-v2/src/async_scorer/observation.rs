@@ -292,10 +292,15 @@ impl GuardianV2Extension {
             }
         };
         // Use the live reviewer, not the startup config or per-app reviewer overrides.
+        let snapshot = thread.config_snapshot().await;
+        let mut routing_config = (*config).clone();
+        routing_config.model_offload.runtime_override = snapshot.model_offload_override;
+        routing_config.model = Some(snapshot.model.clone());
+        let config = Arc::new(routing_config);
         let skip_scoring = match early_scoring_allowed {
             Some(allowed) => !allowed,
             None => {
-                thread.config_snapshot().await.full_access
+                snapshot.full_access
                     || thread.approvals_reviewer_for_turn(input.turn_id).await
                         == ApprovalsReviewer::User
             }
@@ -322,6 +327,83 @@ impl GuardianV2Extension {
             return;
         }
         input.thread_store.insert(GuardianV2Enabled);
+        let full_local = config.model_offload.full_local_enabled() && !has_explicit_guardian_provider;
+        // Select from the current setting, including when Full changed after thread startup.
+        // Replacing the backend invalidates retained evidence and in-flight ownership.
+        // Keep its bounded admission pool while the route is unchanged.
+        let (sampler, score_progress, tool_call_index, reservation) = if full_local != sampler.is_full_local() {
+            if !conversation.is_current_for_thread(input.thread_store) {
+                score_progress.fail_closed(sampled_at, tool_call_index);
+                return;
+            }
+            let routed = if full_local {
+                super::startup::full_local_sampler_config(
+                    &config,
+                    snapshot.session_source.clone(),
+                    input.session_store.level_id().to_string(),
+                    thread_id.clone(),
+                    metrics.clone(),
+                ).map_err(anyhow::Error::from)
+            } else {
+                super::startup::sampler_config(
+                    &codex_extension_api::ThreadStartInput {
+                        config: &config,
+                        session_source: &snapshot.session_source,
+                        persistent_thread_state_available: false,
+                        environments: &[],
+                        mcp_resource_client: None,
+                        extension_metrics: metrics.clone(),
+                        session_store: input.session_store,
+                        thread_store: input.thread_store,
+                    },
+                )
+                .await
+            };
+            match routed {
+                Ok(routed) => {
+                    let sampler = Arc::new(LunaSampler::new(routed));
+                    score_progress.invalidate(tool_call_index);
+                    drop(reservation);
+                    input.thread_store.insert_arc(Arc::clone(&sampler));
+                    ConversationBackend::install(
+                        input.thread_store,
+                        ConversationBackend::new(
+                            Arc::clone(&sampler),
+                            config.guardian_policy_revision,
+                            metrics.clone(),
+                        ),
+                    );
+                    input.turn_store.remove::<ConversationBackend>();
+                    let Some(conversation) =
+                        ConversationBackend::for_turn(input.thread_store, input.turn_store)
+                    else {
+                        return;
+                    };
+                    let score_progress = Arc::clone(&conversation.progress);
+                    let (tool_call_index, reserved) = conversation.reserve(|| score_progress.observe(&input));
+                    match reserved {
+                        Ok(reserved) => (sampler, score_progress, tool_call_index, reserved),
+                        Err(_) => {
+                            score_progress.invalidate(tool_call_index);
+                            score_progress.fail_closed(sampled_at, tool_call_index);
+                            return;
+                        }
+                    }
+                }
+                Err(error) => {
+                    score_progress.invalidate(tool_call_index);
+                    score_progress.fail_closed(sampled_at, tool_call_index);
+                    self.event_sink.emit_warning(ExtensionWarning {
+                        thread_id,
+                        turn_id: Some(turn_id),
+                        message: format!("Guardian local provider setup failed: {error}"),
+                    });
+                    return;
+                }
+            }
+        } else {
+            (sampler, score_progress, tool_call_index, reservation)
+        };
         let guardian_config = match guardian_config.with_classifier_defaults(scoring_config_model) {
             Ok(config) => config,
             Err(error) => {
@@ -512,9 +594,13 @@ impl GuardianV2Extension {
             probe_comparison,
             reservation,
             classification_started_at,
-            decisions_sampler: input
-                .thread_store
-                .get::<super::decisions::DecisionsSampler>(),
+            decisions_sampler: if full_local {
+                None
+            } else {
+                input
+                    .thread_store
+                    .get::<super::decisions::DecisionsSampler>()
+            },
             guardian_config,
             score_progress,
             parent_model,

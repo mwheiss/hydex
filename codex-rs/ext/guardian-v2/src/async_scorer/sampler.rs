@@ -361,7 +361,9 @@ impl LunaSampler {
                 }
             }
         }
-        execution.request.include = vec!["reasoning.encrypted_content".to_owned()];
+        if !self.is_full_local() {
+            execution.request.include = vec!["reasoning.encrypted_content".to_owned()];
+        }
         let mut telemetry = telemetry::SamplingTelemetry::new(
             self.config.metrics.clone(),
             sampling.pending_score.clone(),

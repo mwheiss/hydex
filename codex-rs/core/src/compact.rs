@@ -516,6 +516,9 @@ async fn run_compact_task_inner_impl(
                     sess.set_total_tokens_full(turn_context.as_ref()).await;
                     return Err(e);
                 }
+                Err(e) if crate::responses_retry::is_terminal_sampling_outcome(&e) => {
+                    return Err(e);
+                }
                 Err(e) => {
                     handle_response_stream_error(
                         &mut retry_state,
@@ -1159,7 +1162,7 @@ async fn drain_to_completed(
     responses_metadata: &CodexResponsesMetadata,
     prompt: &Arc<Prompt>,
     phase: CompactionPhase,
-    _defer_output: bool,
+    defer_output: bool,
 ) -> CodexResult<CompactionResponse> {
     let turn_context = step_context.turn.as_ref();
     let mut includes_reasoning = turn_context.model_info().use_responses_lite;

@@ -16,6 +16,8 @@ use codex_protocol::protocol::RealtimeHandoffRequested;
 use codex_protocol::openai_models::CatalogModel;
 use codex_protocol::openai_models::ModelInfo;
 use codex_protocol::openai_models::ModelOrigin;
+use codex_protocol::protocol::ItemCompletedEvent;
+use codex_protocol::protocol::ItemStartedEvent;
 use pretty_assertions::assert_eq;
 use serde_json::json;
 use std::sync::Arc;

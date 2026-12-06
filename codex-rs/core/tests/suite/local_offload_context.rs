@@ -99,7 +99,7 @@ impl ToolContributor for CapturedStepTools {
         &self,
         _session_store: &ExtensionData,
         _thread_store: &ExtensionData,
-    ) -> Vec<Arc<dyn for<'call> ToolExecutor<ToolCall<'call>>>> {
+    ) -> Vec<Arc<dyn ToolExecutor>> {
         Vec::new()
     }
 
@@ -108,7 +108,7 @@ impl ToolContributor for CapturedStepTools {
         _session_store: &ExtensionData,
         _thread_store: &ExtensionData,
         step_store: &ExtensionData,
-    ) -> Vec<Arc<dyn for<'call> ToolExecutor<ToolCall<'call>>>> {
+    ) -> Vec<Arc<dyn ToolExecutor>> {
         let snapshot = step_store.get_or_init(|| {
             CapturedStepSnapshot(
                 self.initialized_snapshots
@@ -119,7 +119,7 @@ impl ToolContributor for CapturedStepTools {
     }
 }
 
-impl<'call> ToolExecutor<ToolCall<'call>> for CapturedStepSnapshot {
+impl ToolExecutor for CapturedStepSnapshot {
     fn tool_name(&self) -> ToolName {
         ToolName::plain("captured_step_snapshot")
     }
@@ -139,10 +139,7 @@ impl<'call> ToolExecutor<ToolCall<'call>> for CapturedStepSnapshot {
         })
     }
 
-    fn handle<'a>(&'a self, _call: ToolCall<'call>) -> ToolExecutorFuture<'a>
-    where
-        'call: 'a,
-    {
+    fn handle<'a>(&'a self, _call: ToolCall<'a>) -> ToolExecutorFuture<'a> {
         Box::pin(async move {
             Ok(Box::new(JsonToolOutput::new(json!({"snapshot": self.0}))) as Box<dyn ToolOutput>)
         })

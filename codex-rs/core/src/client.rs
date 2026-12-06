@@ -1669,9 +1669,7 @@ impl ModelClient {
         );
         let service_tier = model_info
             .service_tier_for_request(service_tier)
-            .filter(|tier| {
-                provider_allows_service_tier(provider_info, model_info, tier)
-            });
+            .filter(|tier| provider_allows_service_tier(provider_info, model_info, tier));
         if !include_internal {
             let captures_result_bodies = self.captures_result_bodies();
             for item in &mut input {

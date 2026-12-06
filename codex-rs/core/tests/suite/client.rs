@@ -1999,7 +1999,7 @@ async fn local_offload_401_does_not_trigger_primary_auth_recovery() {
         ),
         AgentIdentityAuthPolicy::ChatGptAuth,
         thread_id,
-        codex_protocol_test_support::uuid_v7_item_id_generator_for_test(),
+        codex_thread_context_ids_test_support::thread_context_ids(),
         SessionSource::Exec,
         "test_originator".to_string(),
         config.model_verbosity,

@@ -132,7 +132,11 @@ impl GuardianV2Extension {
                         .requirements()
                         .disables_all_guardian_scoring()
                 {
-                    drop(sampler.retry_catalog_initialization_in_background());
+                    drop(
+                        conversation
+                            .sampler()
+                            .retry_catalog_initialization_in_background(),
+                    );
                 }
             }
             Some(context)
@@ -324,7 +328,8 @@ impl GuardianV2Extension {
             return;
         }
         input.thread_store.insert(GuardianV2Enabled);
-        let full_local = config.model_offload.full_local_enabled() && !has_explicit_guardian_provider;
+        let full_local =
+            config.model_offload.full_local_enabled() && !has_explicit_guardian_provider;
         // Select from the current setting, including when Full changed after thread startup.
         // Replacing the backend invalidates retained evidence and in-flight ownership.
         // Keep its bounded admission pool while the route is unchanged.
@@ -338,7 +343,8 @@ impl GuardianV2Extension {
                     input.session_store.level_id().to_string(),
                     thread_id.clone(),
                     metrics.clone(),
-                ).map_err(anyhow::Error::from)
+                )
+                .map_err(anyhow::Error::from)
             } else {
                 super::startup::sampler_config(&codex_extension_api::ThreadStartInput {
                     config: &config,

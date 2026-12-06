@@ -5385,8 +5385,10 @@ impl Session {
                 }
                 CompactedHistoryInstallation::Complete(metadata, _) => {
                     let mut world_state_baseline = world_state_baseline;
-                    if let Some(previous) = state.history.world_state_baseline() {
-                        world_state_baseline.retain_input_context(previous);
+                    if let Some(baseline) = world_state_baseline.as_mut()
+                        && let Some(previous) = state.history.world_state_baseline()
+                    {
+                        baseline.retain_input_context(previous);
                     }
                     CompactedHistoryReplacement {
                         items,
@@ -5515,7 +5517,9 @@ impl Session {
             rollout_items.push(RolloutItem::TurnContext(reference_context_item));
         }
         // The frozen turn context must not override current settings in persisted metadata.
-        rollout_items.push(RolloutItem::EventMsg(thread_settings::applied_event(self).await));
+        rollout_items.push(RolloutItem::EventMsg(
+            thread_settings::applied_event(self).await,
+        ));
         self.persist_rollout_items(&rollout_items).await;
         {
             let mut state = self.state.lock().await;

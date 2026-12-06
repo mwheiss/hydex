@@ -1,6 +1,7 @@
 use super::*;
 use crate::context::world_state::WorldStateSnapshot;
 use crate::context_manager::is_instruction_turn_boundary;
+use crate::context_manager::is_user_turn_boundary;
 use codex_history::ResponseItemEnvelope;
 use codex_history::TurnAttribution;
 use codex_protocol::ContextWindowId;
@@ -308,11 +309,17 @@ fn active_remote_compaction_checkpoint(
                     .get_or_insert_with(CheckpointReplaySegment::default)
                     .include_rollout_index(index);
             }
-            RolloutItem::EventMsg(EventMsg::ThreadRolledBack(rollback)) => {
+            RolloutItem::EventMsg {
+                event: EventMsg::ThreadRolledBack(rollback),
+                ..
+            } => {
                 pending_rollback_turns = pending_rollback_turns
                     .saturating_add(usize::try_from(rollback.num_turns).unwrap_or(usize::MAX));
             }
-            RolloutItem::EventMsg(EventMsg::TurnComplete(event)) => {
+            RolloutItem::EventMsg {
+                event: EventMsg::TurnComplete(event),
+                ..
+            } => {
                 let active_segment =
                     active_segment.get_or_insert_with(CheckpointReplaySegment::default);
                 active_segment.include_rollout_index(index);
@@ -320,7 +327,10 @@ fn active_remote_compaction_checkpoint(
                     active_segment.turn_id = Some(event.turn_id.clone());
                 }
             }
-            RolloutItem::EventMsg(EventMsg::TurnAborted(event)) => {
+            RolloutItem::EventMsg {
+                event: EventMsg::TurnAborted(event),
+                ..
+            } => {
                 if let Some(active_segment) = active_segment.as_mut() {
                     active_segment.include_rollout_index(index);
                     if active_segment.turn_id.is_none()
@@ -337,7 +347,10 @@ fn active_remote_compaction_checkpoint(
                     });
                 }
             }
-            RolloutItem::EventMsg(EventMsg::UserMessage(_)) => {
+            RolloutItem::EventMsg {
+                event: EventMsg::UserMessage(_),
+                ..
+            } => {
                 let active_segment =
                     active_segment.get_or_insert_with(CheckpointReplaySegment::default);
                 active_segment.include_rollout_index(index);
@@ -356,7 +369,10 @@ fn active_remote_compaction_checkpoint(
                     .get_or_insert_with(CheckpointReplaySegment::default)
                     .include_rollout_index(index);
             }
-            RolloutItem::EventMsg(EventMsg::TurnStarted(event)) => {
+            RolloutItem::EventMsg {
+                event: EventMsg::TurnStarted(event),
+                ..
+            } => {
                 if active_segment.as_ref().is_some_and(|active_segment| {
                     turn_ids_are_compatible(
                         active_segment.turn_id.as_deref(),
@@ -388,7 +404,7 @@ fn active_remote_compaction_checkpoint(
                 active_segment.include_rollout_index(index);
                 active_segment.counts_as_user_turn = true;
             }
-            RolloutItem::EventMsg(_)
+            RolloutItem::EventMsg { .. }
             | RolloutItem::RealtimeItem(_)
             | RolloutItem::SessionMeta(_)
             | RolloutItem::RetainedContext(_)
@@ -460,8 +476,10 @@ fn materialize_rollout_items(
     let mut history = ContextManager::for_session(
         turn_context.root_capabilities_restricted,
         &turn_context.config.features,
+        turn_context.config.guardian_reuses_parent_compaction(),
         turn_context.config.guardian_context_budgeting(),
-        Session::new_item_id_generator(),
+        codex_history::context_ids_from_rollout(rollout_items),
+        /*retention*/ None,
     );
     history.replace_annotated(initial_history);
     history.restore_review_context(
@@ -503,10 +521,13 @@ fn materialize_rollout_items(
                     history.restore_retained_context(Some(&retained_context));
                 }
             }
-            RolloutItem::EventMsg(EventMsg::ThreadRolledBack(rollback)) => {
+            RolloutItem::EventMsg {
+                event: EventMsg::ThreadRolledBack(rollback),
+                ..
+            } => {
                 history.drop_last_n_user_turns(rollback.num_turns);
             }
-            RolloutItem::EventMsg(_)
+            RolloutItem::EventMsg { .. }
             | RolloutItem::TurnContext(_)
             | RolloutItem::RealtimeItem(_)
             | RolloutItem::WorldState(_)

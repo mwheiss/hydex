@@ -718,6 +718,7 @@ fn local_compaction_keeps_an_ordinary_user_beside_a_pinned_user() {
         "summary",
         /*max_tokens*/ 1,
         &FileAudioDurations::default(),
+        ModelOffloadCompactionLocalHandoffRole::default(),
     );
     assert_eq!(&compacted[..2], &[ordinary, pin]);
 }
@@ -815,7 +816,10 @@ fn build_compacted_history_preserves_user_message_passthrough_metadata(attribute
 
 #[test]
 fn build_compacted_history_assistant_state_appends_assistant_summary() {
-    let mut input = ContextManager::new(crate::session::session::Session::new_item_id_generator());
+    let mut input = ContextManager::new(
+        codex_thread_context_ids_test_support::thread_context_ids(),
+        /*retention*/ None,
+    );
     input.replace_annotated(annotated(vec![user_message("first user message")]));
     let history = build_compacted_history_with_handoff_role(
         &input,
@@ -846,7 +850,10 @@ fn build_compacted_history_assistant_state_appends_assistant_summary() {
 
 #[test]
 fn build_compacted_history_user_summary_appends_user_summary_by_default() {
-    let mut input = ContextManager::new(crate::session::session::Session::new_item_id_generator());
+    let mut input = ContextManager::new(
+        codex_thread_context_ids_test_support::thread_context_ids(),
+        /*retention*/ None,
+    );
     input.replace_annotated(annotated(vec![user_message("first user message")]));
     let history = build_compacted_history(&input, "summary text");
 
@@ -926,7 +933,10 @@ fn assistant_state_local_compaction_payload_is_raw_assistant_state() {
         "summary text",
         ModelOffloadCompactionLocalHandoffRole::AssistantState,
     );
-    let mut input = ContextManager::new(crate::session::session::Session::new_item_id_generator());
+    let mut input = ContextManager::new(
+        codex_thread_context_ids_test_support::thread_context_ids(),
+        /*retention*/ None,
+    );
     input.replace_annotated(annotated(vec![user_message("first user message")]));
     let history = build_compacted_history_with_handoff_role(
         &input,
@@ -964,7 +974,10 @@ fn user_summary_local_compaction_payload_keeps_legacy_summary_prefix() {
         "summary text",
         ModelOffloadCompactionLocalHandoffRole::UserSummary,
     );
-    let mut input = ContextManager::new(crate::session::session::Session::new_item_id_generator());
+    let mut input = ContextManager::new(
+        codex_thread_context_ids_test_support::thread_context_ids(),
+        /*retention*/ None,
+    );
     input.replace_annotated(annotated(vec![user_message("first user message")]));
     let history = build_compacted_history_with_handoff_role(
         &input,

@@ -119,7 +119,9 @@ pub(super) fn valid_implicit_decisions_key(key: &str) -> bool {
 pub(super) async fn sampler_config(
     input: &ThreadStartInput<'_, Config>,
 ) -> anyhow::Result<LunaSamplerConfig> {
-    if input.config.model_offload.full_local_enabled() && input.config.guardian_model_provider.is_none() {
+    if input.config.model_offload.full_local_enabled()
+        && input.config.guardian_model_provider.is_none()
+    {
         let mut local_config = input.config.clone();
         if local_config.model.is_none() {
             local_config.model = input
@@ -133,7 +135,8 @@ pub(super) async fn sampler_config(
             input.session_store.level_id().to_string(),
             input.thread_store.level_id().to_string(),
             input.extension_metrics.clone(),
-        ).map_err(Into::into);
+        )
+        .map_err(Into::into);
     }
     let inherit_parent_cyber_access_program =
         codex_core::RequiredCyberAccessPrograms::for_thread(input.thread_store).is_none();

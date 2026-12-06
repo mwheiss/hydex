@@ -16,10 +16,7 @@ use crate::tools::registry::RegisteredTool;
 use crate::tools::registry::ToolArgumentDiffConsumer;
 use crate::tools::registry::ToolExposure;
 use crate::tools::registry::ToolRegistry;
-#[cfg(test)]
 use crate::tools::spec_plan::ToolWireTarget;
-#[cfg(test)]
-use crate::tools::spec_plan::finalize_tool_router;
 #[cfg(test)]
 use crate::tools::spec_plan::finalize_tool_router_for_wire;
 use crate::tools::spec_plan::is_hidden_by_code_mode_only;
@@ -443,7 +440,12 @@ impl ToolRouter {
                 .registered_tool(&tool_name)
                 .is_some_and(|tool| {
                     tool.is_trusted
-                        && is_hidden_by_code_mode_only(self.tool_mode, &tool_name, tool.exposure)
+                        && is_hidden_by_code_mode_only(
+                            self.tool_mode,
+                            &tool_name,
+                            tool.exposure,
+                            ToolWireTarget::Primary,
+                        )
                 })
         {
             let tool_name = codex_tools::code_mode_name_for_tool_name(&tool_name);

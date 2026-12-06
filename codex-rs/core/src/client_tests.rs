@@ -12,8 +12,8 @@ use super::X_CODEX_PARENT_THREAD_ID_HEADER;
 use super::X_CODEX_TURN_METADATA_HEADER;
 use super::X_CODEX_WINDOW_ID_HEADER;
 use super::X_OPENAI_SUBAGENT_HEADER;
-use super::sampling_result_destination;
 use super::ensure_local_request_fits_effective_context;
+use super::sampling_result_destination;
 use crate::AttestationContext;
 use crate::AttestationProvider;
 use crate::GenerateAttestationFuture;
@@ -217,7 +217,7 @@ fn test_model_client_with_local_offload_config_memory_mode_and_validation(
         ),
         AgentIdentityAuthPolicy::ChatGptAuth,
         ThreadId::new(),
-        crate::session::session::Session::new_item_id_generator(),
+        codex_thread_context_ids_test_support::thread_context_ids(),
         session_source,
         "test_originator".to_string(),
         /*model_verbosity*/ None,
@@ -264,7 +264,7 @@ fn test_model_client_with_local_offload_and_api_primary(
         create_model_provider(primary_provider, /*auth_manager*/ None),
         AgentIdentityAuthPolicy::JwtOnly,
         ThreadId::new(),
-        crate::session::session::Session::new_item_id_generator(),
+        codex_thread_context_ids_test_support::thread_context_ids(),
         session_source,
         "test_originator".to_string(),
         /*model_verbosity*/ None,
@@ -324,7 +324,7 @@ async fn local_provider_advertised_context_overrides_configured_fallback() {
         ),
         AgentIdentityAuthPolicy::JwtOnly,
         ThreadId::new(),
-        crate::session::session::Session::new_item_id_generator(),
+        codex_thread_context_ids_test_support::thread_context_ids(),
         SessionSource::Exec,
         "test_originator".to_string(),
         /*model_verbosity*/ None,
@@ -3541,7 +3541,7 @@ async fn local_offload_responses_request_omits_codex_control_plane_metadata() {
         ),
         AgentIdentityAuthPolicy::ChatGptAuth,
         ThreadId::new(),
-        crate::session::session::Session::new_item_id_generator(),
+        codex_thread_context_ids_test_support::thread_context_ids(),
         SessionSource::Exec,
         "test_originator".to_string(),
         /*model_verbosity*/ None,

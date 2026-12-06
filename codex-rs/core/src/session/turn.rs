@@ -2804,23 +2804,8 @@ async fn run_sampling_request(
         }
     };
     let step_context = Arc::new(StepContext {
-        turn: Arc::clone(&step_context.turn),
-        turn_cancellation: step_context.turn_cancellation.clone(),
-        sampled_through_sequence: step_context.sampled_through_sequence,
-        extension_data: Arc::clone(&step_context.extension_data),
-        dynamic_tools: Arc::clone(&step_context.dynamic_tools),
-        preempt: step_context.preempt.clone(),
-        realtime: step_context.realtime.clone(),
-        settings: Arc::clone(&step_context.settings),
-        token_budget: step_context.token_budget.clone(),
-        session_telemetry: step_context.session_telemetry.clone(),
-        environments: step_context.environments.clone(),
-        inherited_environments: step_context.inherited_environments.clone(),
-        executor_hook_sources: step_context.executor_hook_sources.clone(),
-        serving_assessment: step_context.serving_assessment.clone(),
-        mcp: Arc::clone(&step_context.mcp),
         tool_router: router,
-        loaded_agents_md: step_context.loaded_agents_md.clone(),
+        ..step_context.as_ref().clone()
     });
     let base_instructions = sess.get_prompt_base_instructions().await;
 
@@ -3966,7 +3951,8 @@ async fn try_run_sampling_request(
     let prompt = Arc::new(prompt);
     let mut resampling = crate::guardian::ResponseResampling::new(&sess, &prompt);
     let interrupt_at_boundary = SamplingInterrupt::enabled(&turn_context);
-    let mut stream_request = async |client_session: &mut ModelClientSession, prompt: Arc<Prompt>| {
+    let mut stream_request = async |client_session: &mut ModelClientSession,
+                                    prompt: Arc<Prompt>| {
         let send = client_session
             .open_model_response(
                 &prompt,
@@ -4627,7 +4613,10 @@ async fn try_run_sampling_request(
                     response_id_for_assessment = None;
                     pending_assessment = None;
                     includes_reasoning = step_context.settings.model_info.use_responses_lite;
-                    stream = match stream_request(client_session, prompt).or_cancel(&cancellation_token).await {
+                    stream = match stream_request(client_session, prompt)
+                        .or_cancel(&cancellation_token)
+                        .await
+                    {
                         Ok(Ok(stream)) => stream,
                         Ok(Err(error)) => break Err(error),
                         Err(error) => break Err(error.into()),

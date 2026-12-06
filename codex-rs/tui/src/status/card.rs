@@ -855,7 +855,8 @@ impl StatusReport {
                 .push(formatter.row("Model provider", vec![Span::from(model_provider.clone())]));
         }
         if let Some(model_offload) = self.model_offload.as_ref() {
-            configuration.push(formatter.row("Model offload", vec![Span::from(model_offload.clone())]));
+            configuration
+                .push(formatter.row("Model offload", vec![Span::from(model_offload.clone())]));
         }
         if let Some(model_offload_compaction) = self.model_offload_compaction.as_ref() {
             configuration.push(formatter.row(

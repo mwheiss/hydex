@@ -5275,15 +5275,18 @@ impl Session {
             let replacement = match installation {
                 CompactedHistoryInstallation::Complete(metadata, _) => {
                     let mut world_state_baseline = world_state_baseline;
-                    if let Some(previous) = state.history.world_state_baseline() {
-                        world_state_baseline.retain_input_context(previous);
-                    }
-                    let context = world_state_baseline
-                        .restore_input_context(state.history.annotated_items(), &mut items);
-                    if !context.is_empty() {
-                        items = compact::insert_initial_context_before_last_real_user_or_summary(
-                            items, context,
-                        );
+                    if let Some(baseline) = world_state_baseline.as_mut() {
+                        if let Some(previous) = state.history.world_state_baseline() {
+                            baseline.retain_input_context(previous);
+                        }
+                        let context = baseline
+                            .restore_input_context(state.history.annotated_items(), &mut items);
+                        if !context.is_empty() {
+                            items =
+                                compact::insert_initial_context_before_last_real_user_or_summary(
+                                    items, context,
+                                );
+                        }
                     }
                     CompactedHistoryReplacement {
                         items,
@@ -5412,7 +5415,9 @@ impl Session {
             rollout_items.push(RolloutItem::TurnContext(reference_context_item));
         }
         // The frozen turn context must not override current settings in persisted metadata.
-        rollout_items.push(RolloutItem::EventMsg(thread_settings::applied_event(self).await));
+        rollout_items.push(RolloutItem::EventMsg(
+            thread_settings::applied_event(self).await,
+        ));
         self.persist_rollout_items(&rollout_items).await;
         {
             let mut state = self.state.lock().await;

@@ -6171,7 +6171,10 @@ async fn recovered_local_compaction_preserves_concurrent_goals_without_snapshot_
         .collect::<Vec<_>>();
     let [
         RolloutItem::Compacted(compacted),
-        RolloutItem::EventMsg(EventMsg::ThreadSettingsApplied(_)),
+        RolloutItem::EventMsg {
+            event: EventMsg::ThreadSettingsApplied(_),
+            ..
+        },
     ] = checkpoint.as_slice()
     else {
         panic!("recovery claimed an unrendered context snapshot: {checkpoint:#?}");
@@ -11468,7 +11471,7 @@ async fn first_offloaded_turn_persists_offload_marker_for_resume() {
         Arc::clone(&turn_context.provider),
         AgentIdentityAuthPolicy::JwtOnly,
         session.thread_id,
-        Session::new_item_id_generator(),
+        codex_thread_context_ids_test_support::thread_context_ids(),
         turn_context.session_source.clone(),
         "test_originator".to_string(),
         turn_context.config.model_verbosity,

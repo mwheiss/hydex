@@ -801,11 +801,6 @@ fn build_model_visible_specs(
         }
 
         let tool_name = tool.runtime.tool_name();
-        if is_hidden_by_code_mode_only(turn_context, model_info, &tool_name, exposure, wire_target)
-        {
-            continue;
-        }
-
         let spec = Arc::unwrap_or_clone(tool.spec());
         specs.push(spec_for_model_request(
             turn_context,
@@ -1048,7 +1043,8 @@ pub(super) fn is_hidden_by_code_mode_only(
     exposure: ToolExposure,
     wire_target: ToolWireTarget,
 ) -> bool {
-    wire_target == ToolWireTarget::Primary && tool_mode == ToolMode::CodeModeOnly
+    wire_target == ToolWireTarget::Primary
+        && tool_mode == ToolMode::CodeModeOnly
         && exposure.is_available_in_code_mode()
         && codex_code_mode::is_code_mode_nested_tool(&codex_tools::code_mode_name_for_tool_name(
             tool_name,

@@ -1,10 +1,10 @@
 use anyhow::Result;
 use anyhow::anyhow;
 use codex_config::LoaderOverrides;
+use codex_config::config_toml::ModelOffloadCompactionPolicy;
 use codex_config::loader::load_guardian_policy_snapshot;
 use codex_config::test_support::CloudConfigBundleFixture;
 use codex_core::ConfigRefreshOutcome;
-use codex_config::config_toml::ModelOffloadCompactionPolicy;
 use codex_core::TurnInputRequest;
 use codex_core::TurnStartOptions;
 use codex_core::compact::SUMMARIZATION_PROMPT;

@@ -1211,6 +1211,7 @@ async fn reconstruct_history_uses_surviving_remote_checkpoint_after_rollback() {
         })),
         RolloutItem::EventMsg(EventMsg::TurnStarted(
             codex_protocol::protocol::TurnStartedEvent {
+                client_turn_id: None,
                 turn_attribution: None,
                 turn_id: rolled_back_turn_id.clone(),
                 root_turn_id: None,
@@ -1247,6 +1248,7 @@ async fn reconstruct_history_uses_surviving_remote_checkpoint_after_rollback() {
         })),
         RolloutItem::EventMsg(EventMsg::TurnComplete(
             codex_protocol::protocol::TurnCompleteEvent {
+                client_turn_id: None,
                 root_turn_id: None,
                 turn_id: rolled_back_turn_id,
                 last_agent_message: None,
@@ -1307,6 +1309,7 @@ async fn retro_local_reconstruction_uses_surviving_remote_checkpoint_after_rollb
         })),
         RolloutItem::EventMsg(EventMsg::TurnStarted(
             codex_protocol::protocol::TurnStartedEvent {
+                client_turn_id: None,
                 turn_attribution: None,
                 turn_id: rolled_back_turn_id.clone(),
                 root_turn_id: None,
@@ -1344,6 +1347,7 @@ async fn retro_local_reconstruction_uses_surviving_remote_checkpoint_after_rollb
         })),
         RolloutItem::EventMsg(EventMsg::TurnComplete(
             codex_protocol::protocol::TurnCompleteEvent {
+                client_turn_id: None,
                 root_turn_id: None,
                 turn_id: rolled_back_turn_id,
                 last_agent_message: None,
@@ -1394,7 +1398,6 @@ async fn retro_local_reconstruction_rejects_checkpoint_that_does_not_match_activ
         window_id: None,
         compaction_response_id: None,
         latest_token_usage_record: None,
-        remote_compaction_model: None,
         resume_metadata: None,
     }))];
 

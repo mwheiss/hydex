@@ -13,7 +13,6 @@ use crate::client::SamplingOptions;
 use crate::client_common::Prompt;
 use crate::client_common::ResponseEvent;
 use crate::client_common::SamplingStream;
-use crate::compact::AutoCompactionDisabled;
 use crate::compact::CompactedHistoryMetadata;
 use crate::compact::run_inline_auto_compact_task;
 use crate::compact::should_use_remote_compact_task;
@@ -3191,6 +3190,7 @@ async fn run_sampling_request(
         }
         let retry = handle_response_stream_error(
             &mut retry_state,
+            client_session.stream_max_retries_for(&responses_metadata),
             err,
             client_session,
             &sess,
@@ -4151,7 +4151,8 @@ async fn try_run_sampling_request(
     let mut resampling = crate::guardian::ResponseResampling::new(&sess, &prompt);
     let interrupt_at_boundary = SamplingInterrupt::enabled(&turn_context);
     let wait_for_output = audio_recovery.wait_for_output();
-    let mut stream_request = async |client_session: &mut ModelClientSession, prompt: Arc<Prompt>| {
+    let mut stream_request = async |client_session: &mut ModelClientSession,
+                                    prompt: Arc<Prompt>| {
         let send = client_session
             .open_model_response(
                 &prompt,

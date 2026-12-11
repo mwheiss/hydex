@@ -614,7 +614,7 @@ pub(crate) fn finalize_tool_router_for_wire(
             })
     };
     let search_exposure = if deferred_tool_search_enabled
-        && tool_search_enabled(model_info, &registry)
+        && registry.tool_policy.allows(&tool_search_name)
         && registry.entries().any(|tool| {
             tool.runtime.tool_name() != tool_search_name
                 && tool.exposure.is_deferred()
@@ -707,6 +707,7 @@ pub(crate) fn finalize_tool_router_for_wire(
         &mut registry,
         &indirect_prefixes,
         deferred_tool_search_enabled,
+        wire_target,
     );
     assemble_tool_router(
         turn_context,
@@ -827,6 +828,7 @@ fn assemble_tool_router(
         exec_definitions,
         tool_namespaces_info,
         &child_management_tools,
+        wire_target,
     );
     // A worker cannot fall back to a final answer. Check its tools after policy
     // and Code Mode filtering, including on resume. It need not manage children.
@@ -1427,6 +1429,7 @@ fn register_code_mode_executors(
     registry: &mut ToolRegistry,
     indirect_prefixes: &IndirectNamespacePrefixes<'_>,
     deferred_tool_search_enabled: bool,
+    wire_target: ToolWireTarget,
 ) -> (
     BTreeMap<String, ToolName>,
     Option<Arc<codex_code_mode::ExecDefinitions>>,
@@ -1456,7 +1459,7 @@ fn register_code_mode_executors(
                 }
                 deferred_exec_prompt_tool_specs.push(Arc::clone(&spec));
             }
-        } else if !is_directly_visible(turn_context, model_info, tool) {
+        } else if !is_directly_visible(turn_context, model_info, tool, wire_target) {
             // In mixed mode, direct tools already carry their JavaScript declarations.
             exec_prompt_tool_specs.push(spec.as_ref().clone());
         }

@@ -424,6 +424,7 @@ async fn run_remote_compaction_request_v2(
             Err(err) => {
                 handle_response_stream_error(
                     &mut retry_state,
+                    turn_context.provider.info().stream_max_retries(),
                     err,
                     client_session,
                     sess,

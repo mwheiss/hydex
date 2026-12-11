@@ -282,7 +282,12 @@ impl ToolSearchHandler {
         let router = &step_context.tool_router;
         let search_name = self.tool_name();
         let model_only = router.registered_tool(&search_name).is_some_and(|tool| {
-            is_hidden_by_code_mode_only(router.tool_mode(), &search_name, tool.exposure)
+            is_hidden_by_code_mode_only(
+                router.tool_mode(),
+                &search_name,
+                tool.exposure,
+                router.wire_target(),
+            )
         }) && router
             .model_visible_specs()
             .iter()

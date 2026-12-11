@@ -1,5 +1,9 @@
 use super::*;
-use codex_config::config_toml::{ModelOffloadCompactionLocalHandoffRole, ModelOffloadCompactionPolicy, ModelOffloadCompactionRecoveryProjection, ModelOffloadMemoryMode, ModelOffloadMode};
+use codex_config::config_toml::ModelOffloadCompactionLocalHandoffRole;
+use codex_config::config_toml::ModelOffloadCompactionPolicy;
+use codex_config::config_toml::ModelOffloadCompactionRecoveryProjection;
+use codex_config::config_toml::ModelOffloadMemoryMode;
+use codex_config::config_toml::ModelOffloadMode;
 use codex_protocol::config_types::ModelOffloadRuntimeOverride;
 use core_test_support::TempDirExt;
 use pretty_assertions::assert_eq;

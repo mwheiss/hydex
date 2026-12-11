@@ -129,6 +129,7 @@ async fn stream_retry_preserves_deadline_across_delayed_notification() {
     let history_guard = session.realtime_history.as_ref().unwrap().lock().await;
     let retry = handle_response_stream_error(
         &mut retry_state,
+        step_context.turn.provider.info().stream_max_retries(),
         CodexErr::InternalServerError.with_retry_after(advice),
         &mut client_session,
         &session,

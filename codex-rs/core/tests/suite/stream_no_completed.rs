@@ -149,6 +149,7 @@ async fn local_retry_preserves_omitted_temperature_after_early_close() {
         capabilities: None,
         gateway_oauth: None,
         model_catalog_url: None,
+        usage_url: None,
         name: "hydex-local".into(),
         base_url: Some(format!("{}/v1", server.uri())),
         env_key: None,

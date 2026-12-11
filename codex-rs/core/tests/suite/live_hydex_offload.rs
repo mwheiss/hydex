@@ -107,6 +107,7 @@ async fn live_local_offload_responses_turn_completes() {
         name: "llama-server".into(),
         gateway_oauth: None,
         model_catalog_url: None,
+        usage_url: None,
         base_url: Some(base_url.clone()),
         env_key: None,
         env_key_instructions: None,

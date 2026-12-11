@@ -1483,6 +1483,7 @@ async fn intercepted_patch_hook_cancellation_reports_execution_outcome(
         /*exec_definitions*/ None,
         /*tool_namespaces_info*/ None,
         &[],
+        crate::tools::spec_plan::ToolWireTarget::Primary,
     ));
     let step = StepContext::for_test(turn).with_tool_router_for_test(router);
     let tracker = Arc::new(tokio::sync::Mutex::new(

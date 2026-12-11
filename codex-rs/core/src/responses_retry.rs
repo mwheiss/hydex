@@ -85,6 +85,7 @@ pub(crate) struct ExhaustedResponseRetry {
 #[tracing::instrument(level = "trace", skip_all, fields(request = ?request))]
 pub(crate) async fn handle_response_stream_error(
     retry_state: &mut ResponsesStreamRetryState,
+    mut max_retries: u64,
     err: CodexErr,
     client_session: &mut ModelClientSession,
     sess: &Session,
@@ -151,7 +152,6 @@ pub(crate) async fn handle_response_stream_error(
         return Ok(());
     }
 
-    let mut max_retries = turn_context.provider.info().stream_max_retries();
     if post_turn && matches!(request, ResponsesStreamRequest::RemoteCompactionV2(_)) {
         max_retries = max_retries.min(MAX_POST_TURN_REMOTE_COMPACTION_RETRIES);
     }

@@ -3813,7 +3813,12 @@ async fn search_mcp_keeps_native_for_api_keys_and_required_standalone() {
                     tool_name: "run",
                 }));
         }
-        let plan = ToolPlanProbe::from_router(plan_with_model(&turn, turn.model_info(), inputs));
+        let plan = ToolPlanProbe::from_router(plan_with_model(
+            &turn,
+            turn.model_info(),
+            inputs,
+            ToolWireTarget::Primary,
+        ));
         assert_eq!(
             (
                 plan.visible_names.iter().any(|name| name == "web_search"),

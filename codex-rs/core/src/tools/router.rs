@@ -106,6 +106,7 @@ pub struct ToolRouter {
     registry: ToolRegistry,
     model_visible_specs: Arc<[ToolSpec]>,
     tool_mode: ToolMode,
+    wire_target: ToolWireTarget,
     code_mode_tool_names: BTreeMap<String, ToolName>,
     exec_definitions: Option<Arc<codex_code_mode::ExecDefinitions>>,
     tool_namespaces_info: Option<TurnToolNamespacesInfo>,
@@ -153,11 +154,13 @@ impl ToolRouter {
         exec_definitions: Option<Arc<codex_code_mode::ExecDefinitions>>,
         tool_namespaces_info: Option<TurnToolNamespacesInfo>,
         child_management_tools: &[ToolName],
+        wire_target: ToolWireTarget,
     ) -> Self {
         let mut router = Self {
             registry,
             model_visible_specs: model_visible_specs.into(),
             tool_mode,
+            wire_target,
             code_mode_tool_names,
             exec_definitions,
             tool_namespaces_info,
@@ -176,6 +179,10 @@ impl ToolRouter {
 
     pub(crate) fn exec_definitions(&self) -> Option<Arc<codex_code_mode::ExecDefinitions>> {
         self.exec_definitions.clone()
+    }
+
+    pub(crate) fn wire_target(&self) -> ToolWireTarget {
+        self.wire_target
     }
 
     pub(crate) fn tool_mode(&self) -> ToolMode {
@@ -465,7 +472,12 @@ impl ToolRouter {
             && !matches!(source, ToolCallSource::CodeMode { .. })
             && let Some(tool) = self.registered_tool(&tool_name)
             && tool.is_builtin_async_send(&tool_name)
-            && is_hidden_by_code_mode_only(self.tool_mode, &tool_name, tool.exposure, ToolWireTarget::Primary)
+            && is_hidden_by_code_mode_only(
+                self.tool_mode,
+                &tool_name,
+                tool.exposure,
+                ToolWireTarget::Primary,
+            )
         {
             let tool_name = codex_tools::code_mode_name_for_tool_name(&tool_name);
             return Err(FunctionCallError::RespondToModel(format!(

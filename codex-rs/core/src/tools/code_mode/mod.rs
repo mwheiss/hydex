@@ -538,6 +538,7 @@ mod tests {
             /*exec_definitions*/ None,
             /*tool_namespaces_info*/ None,
             &[],
+            crate::tools::spec_plan::ToolWireTarget::Primary,
         ));
         let step_context = step_context.with_tool_router_for_test(router);
         let tracker = Arc::new(tokio::sync::Mutex::new(TurnDiffTracker::new()));

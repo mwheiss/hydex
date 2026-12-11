@@ -46,6 +46,7 @@ async fn spawned_dispatch_preserves_caller_context(level: LevelFilter) -> anyhow
         /*exec_definitions*/ None,
         /*tool_namespaces_info*/ None,
         &[],
+        crate::tools::spec_plan::ToolWireTarget::Primary,
     ));
     let step = StepContext::for_test(Arc::new(turn)).with_tool_router_for_test(router);
     let runtime = ToolCallRuntime::new(

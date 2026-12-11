@@ -58,6 +58,7 @@ async fn recording_context(tool_mode: ToolMode) -> (Arc<Session>, Arc<StepContex
             /*exec_definitions*/ None,
             /*tool_namespaces_info*/ None,
             &[],
+            crate::tools::spec_plan::ToolWireTarget::Primary,
         ),
     ));
     (Arc::new(session), step)

@@ -856,7 +856,12 @@ fn create_filesystem_args(
             bwrap_args.args.push("--ro-bind".to_string());
             bwrap_args.args.push(path_to_string(&root));
             bwrap_args.args.push(path_to_string(&root));
-            append_daemon_socket_masks(&mut bwrap_args.args, &root, &daemon_directories)?;
+            finish_bind(
+                &mut bwrap_args.args,
+                &mut bwrap_args.proc_self_fd_access,
+                &root,
+                &daemon_directories,
+            )?;
         }
     }
 

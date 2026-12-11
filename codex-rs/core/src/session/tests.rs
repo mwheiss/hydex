@@ -343,6 +343,7 @@ impl StepContext {
                 /*exec_definitions*/ None,
                 /*tool_namespaces_info*/ None,
                 &[],
+                crate::tools::spec_plan::ToolWireTarget::Primary,
             )),
             loaded_agents_md: None,
         })

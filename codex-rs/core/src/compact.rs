@@ -412,8 +412,10 @@ async fn run_compact_task_inner_impl(
     let (compaction_response, summary_suffix, summary_text) = loop {
         let mut retry_state = ResponsesStreamRetryState::default();
         let mut audio_retries = 0;
-        let budget_audio =
-            crate::compact_audio::applies(&turn_context, &turn_context.model_info().input_modalities);
+        let budget_audio = crate::compact_audio::applies(
+            &turn_context,
+            &turn_context.model_info().input_modalities,
+        );
         let compaction_response = loop {
             // Clone is required because of the loop
             let mut turn_input = history
@@ -531,6 +533,7 @@ async fn run_compact_task_inner_impl(
                 Err(e) => {
                     handle_response_stream_error(
                         &mut retry_state,
+                        client_session.stream_max_retries_for(&responses_metadata),
                         e,
                         &mut client_session,
                         &sess,

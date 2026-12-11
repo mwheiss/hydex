@@ -5377,6 +5377,7 @@ impl Session {
                             window_number,
                             window_ids,
                             compaction_response_id: None,
+                            remote_compaction_model: None,
                             compaction_model_hash: None,
                             reviewer_compaction_hash: None,
                         },

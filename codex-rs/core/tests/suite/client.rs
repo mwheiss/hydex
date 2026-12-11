@@ -1927,6 +1927,7 @@ async fn local_offload_401_does_not_trigger_primary_auth_recovery() {
         name: "local-offload".into(),
         gateway_oauth: None,
         model_catalog_url: None,
+        usage_url: None,
         base_url: Some(format!("{}/v1", server.uri())),
         env_key: None,
         env_key_instructions: None,

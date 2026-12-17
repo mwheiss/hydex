@@ -187,7 +187,13 @@ async fn local_compaction_retries_preserve_instructions_and_tool_metadata(
             .await?,
     );
     // OpenAI identity keeps the client from removing passthrough for compatibility.
-    run_compact_task(Arc::clone(&session), step, world_state).await?;
+    run_compact_task(
+        Arc::clone(&session),
+        step,
+        session.services.model_client.new_session(),
+        world_state,
+    )
+    .await?;
 
     let requests = mock.requests();
     assert_eq!(

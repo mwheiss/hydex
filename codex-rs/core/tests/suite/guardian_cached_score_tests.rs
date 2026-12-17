@@ -83,7 +83,7 @@ use wiremock::matchers::method;
 use wiremock::matchers::path;
 
 const BYO_ACTOR_MODEL: &str = "external-actor";
-const LUNA_MODEL: &str = "gpt-5.6-luna";
+const LUNA_MODEL: &str = "gpt-6-luna";
 const GUARDIAN_SCREENSHOT: &str = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==";
 const BYO_HEADERS: [(&str, &str); 2] = [
     ("x-byo-key", "actor-only"),
@@ -933,7 +933,7 @@ async fn delayed_score_only_covers_the_tool_call_it_classified(hosted: bool) -> 
     // Route the concurrent parent and classifier requests to independent gated streams.
     for (model, destination) in [
         ("guardian-publication-parent", parent_server.uri()),
-        ("gpt-5.6-luna", classifier_server.uri()),
+        ("gpt-6-luna", classifier_server.uri()),
     ] {
         Mock::given(method("POST"))
             .and(path("/v1/responses"))
@@ -1340,7 +1340,7 @@ async fn probe_flags_keep_async_scoring(
         1..=if code_mode { 3 } else { 1 }
     };
     Mock::given(method("POST"))
-        .and(body_partial_json(json!({"model": "gpt-5.6-luna"})))
+        .and(body_partial_json(json!({"model": "gpt-6-luna"})))
         .respond_with(responses::sse_response(sse(vec![
             ev_assistant_message(
                 "score",
@@ -1483,7 +1483,7 @@ async fn probe_flags_keep_async_scoring(
                     .any(|request| {
                         request
                             .body_json::<serde_json::Value>()
-                            .is_ok_and(|body| body["model"] == "gpt-5.6-luna")
+                            .is_ok_and(|body| body["model"] == "gpt-6-luna")
                     })
                 {
                     break;

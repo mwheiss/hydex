@@ -289,8 +289,14 @@ pub(crate) async fn run_turn(
     // Record results from hooks that finished after the previous turn before this turn's user prompt.
     drain_async_hook_results(&sess, &turn_context, /*before_user_prompt*/ true).await;
 
-    let mut client_session =
-        prewarmed_client_session.unwrap_or_else(|| sess.services.model_client.new_session());
+    let mut client_session = match prewarmed_client_session {
+        Some(mut session) => {
+            // A selection can change between prewarming the composer and starting the turn.
+            session.refresh_offload_selection();
+            session
+        }
+        None => sess.services.model_client.new_session(),
+    };
     let reads_host_roster = sess.host_roster_reader(&turn_context).is_some();
     if client_session.local_offload_enabled_for_turns()
         && let Err(err) = client_session
@@ -611,6 +617,7 @@ pub(crate) async fn run_turn(
 
     let mut next_step_context = Some(first_step_context);
     let mut guardian_budget_compacted = false;
+    let mut local_count_compacted = false;
     let mut unfinished_plan_id = None;
     loop {
         // Note that pending_input would be something like a message the user
@@ -768,6 +775,18 @@ pub(crate) async fn run_turn(
                 ensure_no_remote_compaction_for_local_sampling(&sess, &client_session).await?;
             }
 
+            let can_compact_for_local_count = auto_summarization_enabled
+                && !local_count_compacted
+                && client_session.local_offload_enabled_for_turns();
+            let local_sampling_limit =
+                if can_compact_for_local_count && !compacted_before_local_sampling {
+                    local_sampling_auto_compact_limit(&sess, &turn_context, &client_session).await
+                } else {
+                    None
+                };
+            client_session
+                .set_local_sampling_budget(can_compact_for_local_count, local_sampling_limit);
+
             // Construct the input that we will send to the model.
             let sampling_request_input = SamplingInput::capture(&sess, &turn_context)
                 .instrument(trace_span!("run_turn.prepare_sampling_request_input"))
@@ -797,6 +816,7 @@ pub(crate) async fn run_turn(
             Ok(None) => return Ok(None),
             Ok(Some((sampling_request_output, notify_messages, next))) => {
                 guardian_budget_compacted = false;
+                local_count_compacted = false;
 
                 let SamplingRequestResult {
                     needs_follow_up: model_needs_follow_up,
@@ -1110,6 +1130,38 @@ pub(crate) async fn run_turn(
                     }
                     break;
                 }
+                continue;
+            }
+            Err(err)
+                if matches!(err.details(), CodexErrorDetails::ContextWindowExceeded)
+                    && let Some(input_tokens) = client_session.rejected_local_sampling_tokens() =>
+            {
+                // The provider counted the final request before generation. Retry once after
+                // compaction, without treating a soft threshold as a backend overflow.
+                local_count_compacted = true;
+                client_session.set_local_sampling_budget(
+                    /*enabled*/ false, /*auto_compact_limit*/ None,
+                );
+                let local_context = client_session
+                    .effective_local_offload_context(&turn_context.config.model_offload.context)
+                    .await;
+                let route = if local_context
+                    .effective_context_window()
+                    .is_some_and(|limit| input_tokens > limit)
+                {
+                    AutoCompactRoute::ForcePrimaryRemote
+                } else {
+                    AutoCompactRoute::Policy
+                };
+                Box::pin(compact_current_model_for_local_reentry(
+                    &sess,
+                    &turn_context,
+                    &mut client_session,
+                    &cancellation_token,
+                    route,
+                ))
+                .await?;
+                can_drain_pending_input = false;
                 continue;
             }
             Err(err)
@@ -2068,6 +2120,32 @@ async fn auto_compact_token_status(
     .await
 }
 
+async fn local_sampling_auto_compact_limit(
+    sess: &Session,
+    turn_context: &TurnContext,
+    client_session: &ModelClientSession,
+) -> Option<i64> {
+    let local_context = client_session
+        .effective_local_offload_context(&turn_context.config.model_offload.context)
+        .await;
+    let buffer = turn_context
+        .config
+        .token_budget
+        .as_ref()
+        .map_or(0, crate::config::TokenBudgetConfig::fallback_buffer_tokens);
+    let limit = local_context
+        .auto_compact_token_limit()?
+        .saturating_add(buffer);
+    match turn_context.config.model_auto_compact_token_limit_scope {
+        AutoCompactTokenLimitScope::Total => Some(limit),
+        AutoCompactTokenLimitScope::BodyAfterPrefix => sess
+            .auto_compact_window_snapshot()
+            .await
+            .prefill_input_tokens
+            .map(|prefix| prefix.saturating_add(limit)),
+    }
+}
+
 #[instrument(level = "trace", skip_all)]
 async fn run_pre_sampling_compact(
     sess: &Arc<Session>,
@@ -2260,7 +2338,7 @@ pub(crate) async fn maybe_recover_remote_compaction_for_local_route(
     Ok(true)
 }
 
-async fn ensure_no_remote_compaction_for_local_sampling(
+pub(crate) async fn ensure_no_remote_compaction_for_local_sampling(
     sess: &Arc<Session>,
     client_session: &ModelClientSession,
 ) -> CodexResult<()> {
@@ -2682,6 +2760,7 @@ async fn run_auto_compact_with_route(
                 Arc::clone(sess),
                 step_context,
                 replacement_step_context,
+                client_session.new_compaction_session(),
                 world_state,
                 reason,
                 phase,
@@ -2751,6 +2830,7 @@ async fn run_auto_compact_with_route(
                 Arc::clone(sess),
                 step_context,
                 replacement_step_context,
+                client_session.new_compaction_session(),
                 world_state,
                 reason,
                 phase,
@@ -3133,7 +3213,9 @@ async fn run_sampling_request(
             }
             Err(err) => match err.details() {
                 CodexErrorDetails::ContextWindowExceeded => {
-                    sess.set_total_tokens_full(&turn_context).await;
+                    if client_session.rejected_local_sampling_tokens().is_none() {
+                        sess.set_total_tokens_full(&turn_context).await;
+                    }
                     return Err(err);
                 }
                 CodexErrorDetails::UsageLimitReached(UsageLimitReachedError {

@@ -346,7 +346,7 @@ async fn guardian_reviews_target_environment_and_reuses_prefix(tool: &str) -> Re
     .await;
     for (model, destination) in [
         ("guardian-environments-parent", parent.uri()),
-        ("gpt-5.6-luna", classifier.uri()),
+        ("gpt-6-luna", classifier.uri()),
     ] {
         Mock::given(method("POST"))
             .and(path("/v1/responses"))

@@ -33,6 +33,7 @@ use core_test_support::responses::ev_assistant_message;
 use core_test_support::responses::ev_completed;
 use core_test_support::responses::ev_response_created;
 use core_test_support::responses::mount_sse_once;
+use core_test_support::responses::mount_sse_sequence;
 use core_test_support::responses::sse;
 use core_test_support::test_codex::test_codex;
 use core_test_support::wait_for_event;
@@ -213,6 +214,16 @@ async fn local_turn_discovers_context_before_local_sampling_without_primary_auth
         .expect(1)
         .mount(&local_server)
         .await;
+    Mock::given(method("POST"))
+        .and(path("/v1/responses/input_tokens"))
+        .and(header("x-local-test-token", "local-only"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "object": "response.input_tokens",
+            "input_tokens": 123
+        })))
+        .expect(1)
+        .mount(&local_server)
+        .await;
     let local_responses = mount_sse_once(&local_server, completed_response("local-response")).await;
     let primary_responses =
         mount_sse_once(&primary_server, completed_response("primary-response")).await;
@@ -237,7 +248,7 @@ async fn local_turn_discovers_context_before_local_sampling_without_primary_auth
         .received_requests()
         .await
         .expect("local server requests should be available");
-    assert_eq!(local_requests.len(), 2);
+    assert_eq!(local_requests.len(), 3);
     assert_eq!(local_requests[0].method.as_str(), "GET");
     assert_eq!(local_requests[0].url.path(), "/v1/models");
     assert!(
@@ -245,8 +256,98 @@ async fn local_turn_discovers_context_before_local_sampling_without_primary_auth
         "local context discovery must not receive primary authorization"
     );
     assert_eq!(local_requests[1].method.as_str(), "POST");
-    assert_eq!(local_requests[1].url.path(), "/v1/responses");
+    assert_eq!(local_requests[1].url.path(), "/v1/responses/input_tokens");
+    assert!(!local_requests[1].headers.contains_key("authorization"));
+    let counting_body: serde_json::Value = local_requests[1].body_json()?;
+    let generation_body = local_request.body_json();
+    for key in [
+        "model",
+        "input",
+        "tools",
+        "tool_choice",
+        "parallel_tool_calls",
+        "reasoning",
+        "text",
+    ] {
+        assert_eq!(
+            counting_body.get(key),
+            generation_body.get(key).filter(|value| !value.is_null()),
+            "counter and generation use the same {key}"
+        );
+    }
+    for key in ["stream", "store", "client_metadata", "prompt_cache_key"] {
+        assert!(counting_body.get(key).is_none(), "count includes {key}");
+    }
+    assert_eq!(local_requests[2].method.as_str(), "POST");
+    assert_eq!(local_requests[2].url.path(), "/v1/responses");
 
+    local_server.verify().await;
+    Ok(())
+}
+
+#[test_case::test_case(Some(181_000); "provider count crosses the auto compact threshold")]
+#[test_case::test_case(Some(191_000); "full mode compacts locally at the effective window")]
+#[test_case::test_case(None; "unsupported counter falls back to the estimate")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn local_input_token_count_can_compact_before_generation(
+    first_count: Option<i64>,
+) -> Result<()> {
+    let primary_server = MockServer::start().await;
+    let local_server = MockServer::start().await;
+    let count_calls = AtomicUsize::new(0);
+    Mock::given(method("POST"))
+        .and(path("/v1/responses/input_tokens"))
+        .respond_with(move |_: &wiremock::Request| {
+            let Some(first_count) = first_count else {
+                return ResponseTemplate::new(404);
+            };
+            let count = if count_calls.fetch_add(1, Ordering::Relaxed) == 0 {
+                first_count
+            } else {
+                500
+            };
+            ResponseTemplate::new(200).set_body_json(json!({
+                "object": "response.input_tokens",
+                "input_tokens": count
+            }))
+        })
+        .expect(if first_count.is_some() { 3 } else { 1 })
+        .mount(&local_server)
+        .await;
+    let mut responses = Vec::new();
+    if first_count.is_some() {
+        responses.push(sse(vec![
+            ev_response_created("summary"),
+            ev_assistant_message("msg-summary", "Keep the recorded decision."),
+            ev_completed("summary"),
+        ]));
+    }
+    responses.push(completed_response("final"));
+    let generation = mount_sse_sequence(&local_server, responses).await;
+
+    let mut offload = model_offload_config(&local_server, /*enabled*/ true);
+    offload.mode = codex_config::config_toml::ModelOffloadMode::Full;
+    let test = test_codex()
+        .with_config(move |config| config.model_offload = offload)
+        .build_with_auto_env(&primary_server)
+        .await?;
+    test.submit_text_turn("Finish this short request.").await?;
+
+    let requests = generation.requests();
+    if first_count.is_some() {
+        assert_eq!(requests.len(), 2);
+        assert!(requests[1].body_contains_text("Keep the recorded decision."));
+    } else {
+        assert_eq!(requests.len(), 1);
+    }
+    assert!(
+        primary_server
+            .received_requests()
+            .await
+            .expect("primary requests")
+            .iter()
+            .all(|request| request.method.as_str() != "POST")
+    );
     local_server.verify().await;
     Ok(())
 }
@@ -415,9 +516,10 @@ async fn manual_local_compaction_requires_context_before_compaction_request() ->
         local_requests
             .iter()
             .filter(|request| request.method.as_str() == "POST")
-            .count(),
-        1,
-        "manual compaction must fail before a second local inference request"
+            .map(|request| request.url.path())
+            .collect::<Vec<_>>(),
+        ["/v1/responses/input_tokens", "/v1/responses"],
+        "only the first turn may request a token count or generation"
     );
     assert!(
         primary_server
@@ -511,7 +613,9 @@ async fn local_memory_consolidation_uses_memory_sampling_and_completed_output_ga
     assert_eq!(local_requests[0].method.as_str(), "GET");
     assert_eq!(local_requests[0].url.path(), "/v1/models");
     assert_eq!(local_requests[1].method.as_str(), "POST");
-    assert_eq!(local_requests[1].url.path(), "/v1/responses");
+    assert_eq!(local_requests[1].url.path(), "/v1/responses/input_tokens");
+    assert_eq!(local_requests[2].method.as_str(), "POST");
+    assert_eq!(local_requests[2].url.path(), "/v1/responses");
     local_server.verify().await;
     Ok(())
 }

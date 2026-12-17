@@ -124,7 +124,7 @@ async fn returning_to_auto_review_restarts_shadow_intake_without_replaying_histo
         .filter(|r| expects_field(r, "routes"))
     {
         let body = request.body_json();
-        assert_eq!(body["model"], "gpt-5.6-luna");
+        assert_eq!(body["model"], "gpt-6-luna");
         let input = body["input"].to_string();
         assert!(!input.contains(PRIVATE));
         if input.contains(LATER) {

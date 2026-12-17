@@ -332,6 +332,14 @@ impl ModelOffloadConfig {
     pub fn can_route_local(&self) -> bool {
         self.provider.is_some()
     }
+
+    pub(crate) fn can_route_local_in_home(&self, codex_home: &Path) -> bool {
+        self.can_route_local()
+            || !matches!(
+                crate::offload_models::selected_swissai_model(codex_home),
+                Ok(None)
+            )
+    }
 }
 
 impl Default for ModelOffloadConfig {
@@ -402,7 +410,7 @@ pub struct ModelOffloadCompactionRecoveryConfig {
 impl Default for ModelOffloadCompactionRecoveryConfig {
     fn default() -> Self {
         Self {
-            model: ModelOffloadCompactionRecoveryModel::Explicit("gpt-5.4".to_string()),
+            model: ModelOffloadCompactionRecoveryModel::Explicit("gpt-6-luna".to_string()),
             reasoning_effort: ReasoningEffort::None,
             projection: ModelOffloadCompactionRecoveryProjection::AssistantState,
         }
@@ -3168,15 +3176,21 @@ fn resolve_model_offload_config(
     cfg: &ConfigToml,
     model_providers: &HashMap<String, ModelProviderInfo>,
     runtime_override: Option<ModelOffloadRuntimeOverride>,
+    codex_home: &Path,
 ) -> std::io::Result<ModelOffloadConfig> {
     let offload = &cfg.model_offload;
     let effective_enabled = runtime_override
         .map(ModelOffloadRuntimeOverride::effective_enabled)
         .unwrap_or(offload.enabled);
     let explicit_memory_mode = offload.memory_mode;
-    let must_validate_provider = offload.enabled
-        || effective_enabled
-        || matches!(explicit_memory_mode, Some(ModelOffloadMemoryMode::Local));
+    let hosted_selection = !matches!(
+        crate::offload_models::selected_swissai_model(codex_home),
+        Ok(None)
+    );
+    let must_validate_provider = !hosted_selection
+        && (offload.enabled
+            || effective_enabled
+            || matches!(explicit_memory_mode, Some(ModelOffloadMemoryMode::Local)));
     let provider = match offload.provider.as_ref() {
         Some(provider_id) => match validate_model_offload_provider(provider_id, model_providers) {
             Ok(provider) => Some(provider),
@@ -3192,7 +3206,7 @@ fn resolve_model_offload_config(
         None => None,
     };
     let memory_mode = explicit_memory_mode.unwrap_or_else(|| {
-        if effective_enabled && provider.is_some() {
+        if effective_enabled && (provider.is_some() || hosted_selection) {
             ModelOffloadMemoryMode::Local
         } else {
             ModelOffloadMemoryMode::Primary
@@ -4697,7 +4711,7 @@ impl Config {
             })?
             .clone();
         let model_offload =
-            resolve_model_offload_config(&cfg, &model_providers, model_offload_override)?;
+            resolve_model_offload_config(&cfg, &model_providers, model_offload_override, &codex_home)?;
 
         let shell_environment_policy = ShellEnvironmentPolicy::from(cfg.shell_environment_policy);
         let allow_login_shell = cfg.allow_login_shell.unwrap_or(true);

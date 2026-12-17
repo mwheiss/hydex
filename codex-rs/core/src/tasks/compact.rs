@@ -7,7 +7,6 @@ use crate::session::TurnInput;
 use crate::session::session::Session;
 use crate::session::turn_context::TurnContext;
 use crate::state::TaskKind;
-use codex_config::config_toml::ModelOffloadCompactionLocalHandoffRole;
 use codex_features::Feature;
 use codex_model_provider::RemoteCompactionSupport;
 use codex_protocol::protocol::EventMsg;
@@ -63,12 +62,14 @@ impl SessionTask for CompactTask {
         }
 
         let mut client_session = session.services.model_client.new_session();
-        let mut use_remote = crate::compact::should_use_remote_compact_task_with_offload_policy(
-            ctx.provider.as_ref(),
-            session.services.model_client.offload_ever_used(),
-            client_session.local_offload_enabled_for_turns(),
-            client_session.effective_model_offload_compaction_policy(),
-        );
+        let full_local = client_session.full_local_offload_enabled();
+        let mut use_remote = !full_local
+            && crate::compact::should_use_remote_compact_task_with_offload_policy(
+                ctx.provider.as_ref(),
+                session.services.model_client.offload_ever_used(),
+                client_session.local_offload_enabled_for_turns(),
+                client_session.effective_model_offload_compaction_policy(),
+            );
         let uses_local_offload = !use_remote
             && client_session.effective_model_offload_compaction_policy()
                 == codex_config::config_toml::ModelOffloadCompactionPolicy::Local;
@@ -86,13 +87,20 @@ impl SessionTask for CompactTask {
                     .await;
                 return Ok(None);
             }
-            if let Err(err) = crate::session::turn::maybe_recover_remote_compaction_for_local_route(
+            let recovery = crate::session::turn::maybe_recover_remote_compaction_for_local_route(
                 &session,
                 &ctx,
                 &mut client_session,
             )
-            .await
-            {
+            .await;
+            if full_local {
+                recovery?;
+                crate::session::turn::ensure_no_remote_compaction_for_local_sampling(
+                    &session,
+                    &client_session,
+                )
+                .await?;
+            } else if let Err(err) = recovery {
                 tracing::warn!(
                     error = %err,
                     "manual local compaction recovery failed; falling back to primary compaction"
@@ -134,7 +142,13 @@ impl SessionTask for CompactTask {
                     "local",
                     /*manual*/ true,
                 );
-                crate::compact::run_compact_task(session.clone(), step_context, world_state).await
+                crate::compact::run_compact_task(
+                    Arc::clone(&session),
+                    step_context,
+                    client_session,
+                    world_state,
+                )
+                .await
             }
         };
         if let Err(err) = result {

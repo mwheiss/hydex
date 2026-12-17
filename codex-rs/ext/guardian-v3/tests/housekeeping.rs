@@ -148,7 +148,7 @@ async fn routes_captured_originals_and_updates_descriptions(
         window_pressure || bad_reply || matches!(case, RoutingCase::InstructionsExceedWindow);
     let test = test_codex()
         .with_history_mode(ThreadHistoryMode::Paginated)
-        .with_model_info_override("gpt-5.6-luna", move |model| {
+        .with_model_info_override("gpt-6-luna", move |model| {
             if small_window {
                 model.context_window = Some(4096);
             }
@@ -782,7 +782,7 @@ async fn root_shutdown_waits_for_the_accepted_evidence_append() -> anyhow::Resul
         .with_home(Arc::clone(&home))
         .with_auth_manager(auth)
         .with_history_mode(ThreadHistoryMode::Paginated)
-        .with_model_info_override("gpt-5.6-luna", |_| {})
+        .with_model_info_override("gpt-6-luna", |_| {})
         .with_model_info_override("test-gv3-actor", |model| {
             model.auto_review_model_override = Some("test-gv3-router".to_owned());
         })
@@ -890,7 +890,7 @@ async fn root_shutdown_waits_for_the_accepted_evidence_append() -> anyhow::Resul
         handshakes[2].header("authorization").as_deref(),
         Some("Bearer renewed-token")
     );
-    assert_eq!(request.body_json()["model"], "gpt-5.6-luna");
+    assert_eq!(request.body_json()["model"], "gpt-6-luna");
     let housekeeper_id: ThreadId =
         serde_json::from_value(request.body_json()["client_metadata"]["thread_id"].take())?;
     assert_ne!(housekeeper_id, root);
@@ -966,7 +966,7 @@ async fn command_token_rotation_between_batches_reauthenticates_the_housekeeper(
     let server = start_websocket_server(vec![vec![route.clone(), route]; 4]).await;
     let test = test_codex()
         .with_history_mode(ThreadHistoryMode::Paginated)
-        .with_model_info_override("gpt-5.6-luna", |_| {})
+        .with_model_info_override("gpt-6-luna", |_| {})
         .with_config(move |config| {
             config.approvals_reviewer = ApprovalsReviewer::User;
             config.model_provider.requires_openai_auth = false;
@@ -1116,7 +1116,7 @@ retrieval_instructions = "{RETRIEVAL}"
             .expect("write GV3 configuration");
         })
         .with_history_mode(ThreadHistoryMode::Paginated)
-        .with_model_info_override("gpt-5.6-luna", move |model| {
+        .with_model_info_override("gpt-6-luna", move |model| {
             model.defer_environment_context = deferred;
             if named {
                 model.auto_review_model_override = Some(model.slug.clone());

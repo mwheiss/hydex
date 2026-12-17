@@ -506,7 +506,9 @@ impl SessionConfiguration {
         if let Some(model_offload_override) = updates.model_offload_override {
             let mut config = (*next_configuration.original_config_do_not_use).clone();
             if model_offload_override.is_some_and(ModelOffloadRuntimeOverride::effective_enabled)
-                && !config.model_offload.can_route_local()
+                && !config
+                    .model_offload
+                    .can_route_local_in_home(&config.codex_home)
             {
                 return Err(ConstraintError::InvalidValue {
                     field_name: "model_offload.runtime_override",
@@ -525,7 +527,9 @@ impl SessionConfiguration {
             if matches!(
                 model_offload_compaction_override,
                 Some(ModelOffloadCompactionRuntimeOverride::Local)
-            ) && !config.model_offload.can_route_local()
+            ) && !config
+                .model_offload
+                .can_route_local_in_home(&config.codex_home)
             {
                 return Err(ConstraintError::InvalidValue {
                     field_name: "model_offload.compaction.runtime_override",
@@ -2165,6 +2169,7 @@ impl Session {
                 extensions.model_request_contributors().to_vec(),
                 config.model_offload.clone(),
             )
+            .with_offload_selection_home(&config.codex_home)
             .with_guardian_reply_rendering(
                 thread_extension_data
                     .get::<crate::client::QuoteGuardianReplies>()

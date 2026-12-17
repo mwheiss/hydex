@@ -420,19 +420,24 @@ fn local_request_guard_uses_effective_context_window() {
         access_programs: None,
     };
 
+    let tight_context = ModelOffloadContextConfig {
+        context_window: Some(512),
+        effective_context_window_percent: 95,
+        auto_compact_token_limit: None,
+    };
     let err = ensure_local_request_fits_effective_context(
         &request,
-        ModelOffloadContextConfig {
-            context_window: Some(512),
-            effective_context_window_percent: 95,
-            auto_compact_token_limit: None,
-        },
+        tight_context,
+        /*input_tokens*/ None,
     )
-    .expect_err("oversized local request should be rejected");
+    .expect_err("oversized local request should be rejected when estimating");
     assert!(matches!(
         err.details(),
         CodexErrorDetails::ContextWindowExceeded
     ));
+    assert!(
+        ensure_local_request_fits_effective_context(&request, tight_context, Some(400)).is_ok()
+    );
     assert!(
         ensure_local_request_fits_effective_context(
             &request,
@@ -441,6 +446,7 @@ fn local_request_guard_uses_effective_context_window() {
                 effective_context_window_percent: 95,
                 auto_compact_token_limit: None,
             },
+            /*input_tokens*/ None,
         )
         .is_ok()
     );
@@ -5236,6 +5242,79 @@ async fn local_turn_uses_offload_model() {
         request_model_for_metadata(&client, &responses_metadata).await,
         "local-responses-model"
     );
+}
+
+#[tokio::test]
+async fn offload_model_selection_is_pinned_to_the_turn_and_isolates_credentials()
+-> anyhow::Result<()> {
+    use super::ModelRequestRoute;
+    use crate::offload_models::ensure_swissai_key_file;
+    use crate::offload_models::select_offload_model;
+
+    let home = tempfile::TempDir::new()?;
+    let key_file = ensure_swissai_key_file(home.path())?;
+    std::fs::write(key_file, "swissai-test-token\n")?;
+    let client = test_model_client(SessionSource::Cli).with_offload_selection_home(home.path());
+    select_offload_model(home.path(), "kimi-k3.1-pro")?;
+    client.set_model_offload_runtime_override(Some(ModelOffloadRuntimeOverride::ForceFull))?;
+    let mut kimi = client.new_session();
+
+    select_offload_model(home.path(), "glm-5.3")?;
+    let glm = client.new_session();
+    let compaction = kimi.new_compaction_session();
+    assert_eq!(
+        kimi.client
+            .model_override_for_request(ModelRequestRoute::LocalOffload, None)
+            .as_deref(),
+        Some("CSCS-Inference/moonshotai/Kimi-K3.1-Pro"),
+    );
+    assert_eq!(
+        compaction
+            .client
+            .model_override_for_request(ModelRequestRoute::LocalOffload, None)
+            .as_deref(),
+        Some("CSCS-Inference/moonshotai/Kimi-K3.1-Pro"),
+    );
+    assert_eq!(
+        glm.client
+            .model_override_for_request(ModelRequestRoute::LocalOffload, None)
+            .as_deref(),
+        Some("CSCS-Inference/zai-org/GLM-5.3"),
+    );
+    assert_eq!(glm.local_offload_context_window(), Some(1_048_576));
+    let local = glm
+        .client
+        .current_client_setup_for_route(ModelRequestRoute::LocalOffload)
+        .await?;
+    assert_eq!(
+        local.api_provider.url_for_path("responses"),
+        "https://api.swissai.svc.cscs.ch/v1/responses"
+    );
+    assert_eq!(
+        local.api_auth.to_auth_headers()?[http::header::AUTHORIZATION],
+        "Bearer swissai-test-token"
+    );
+    client.set_model_offload_runtime_override(Some(ModelOffloadRuntimeOverride::ForceOff))?;
+    let primary = glm
+        .client
+        .current_client_setup_for_route(ModelRequestRoute::Primary)
+        .await?;
+    assert!(
+        !primary
+            .api_auth
+            .to_auth_headers()?
+            .contains_key(http::header::AUTHORIZATION)
+    );
+
+    client.set_model_offload_runtime_override(Some(ModelOffloadRuntimeOverride::ForceOn))?;
+    select_offload_model(home.path(), "configured")?;
+    kimi.refresh_offload_selection();
+    assert!(
+        kimi.client
+            .provider_for_route(ModelRequestRoute::LocalOffload)
+            .is_err()
+    );
+    Ok(())
 }
 
 #[test]

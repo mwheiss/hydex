@@ -96,7 +96,7 @@ async fn extension_owned_apps_cannot_attest_connector_to_guardian(
         .await;
     Mock::given(method("POST"))
         .and(path("/v1/responses"))
-        .and(body_partial_json(json!({ "model": "gpt-5.6-luna" })))
+        .and(body_partial_json(json!({ "model": "gpt-6-luna" })))
         .respond_with(responses::sse_response(responses::sse(vec![
             responses::ev_assistant_message("score", "high"),
             responses::ev_completed("score"),
@@ -181,11 +181,11 @@ async fn extension_owned_apps_cannot_attest_connector_to_guardian(
         .collect::<serde_json::Result<Vec<_>>>()?;
     let luna = guardian_requests
         .iter()
-        .find(|request| request["model"] == "gpt-5.6-luna")
+        .find(|request| request["model"] == "gpt-6-luna")
         .expect("Guardian classifier request");
     assert!(luna.to_string().contains("calendar_list_events"));
     for request in guardian_requests.iter().filter(|request| {
-        request["model"] == "gpt-5.6-luna"
+        request["model"] == "gpt-6-luna"
             || request["client_metadata"]["x-openai-subagent"] == "guardian"
     }) {
         assert!(

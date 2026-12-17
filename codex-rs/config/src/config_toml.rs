@@ -677,7 +677,7 @@ pub enum ModelOffloadCompactionLocalHandoffRole {
 }
 
 fn default_model_offload_compaction_recovery_model() -> String {
-    "gpt-5.4".to_string()
+    "gpt-6-luna".to_string()
 }
 
 fn default_model_offload_compaction_recovery_reasoning_effort() -> ReasoningEffort {

@@ -35,6 +35,7 @@ use codex_app_server_protocol::ConfigValueWriteParams;
 use codex_app_server_protocol::ConfigWriteResponse;
 use codex_app_server_protocol::ConfiguredHookHandler;
 use codex_app_server_protocol::ForcedChatgptWorkspaceIds;
+use codex_app_server_protocol::HydexOffloadModelsResponse;
 use codex_app_server_protocol::JSONRPCError;
 use codex_app_server_protocol::MergeStrategy;
 use codex_app_server_protocol::NetworkDomainPermission;
@@ -111,6 +112,58 @@ message = "Review the access policy."
             },
         ])
     );
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn hydex_offload_model_selection_persists_and_requires_the_swissai_key() -> Result<()> {
+    let home = TempDir::new()?;
+    let mut app = TestAppServer::builder()
+        .with_codex_home(home.path())
+        .without_auto_env()
+        .build_initialized_with_timeout(DEFAULT_READ_TIMEOUT)
+        .await?;
+    let read_id = app
+        .send_raw_request("hydex/offloadModels/read", /*params*/ None)
+        .await?;
+    let initial: HydexOffloadModelsResponse =
+        timeout(DEFAULT_READ_TIMEOUT, app.read_response(read_id)).await??;
+    assert_eq!(initial.selected, "configured");
+    assert!(
+        initial
+            .models
+            .iter()
+            .any(|model| model.id == "kimi-k3.1-pro")
+    );
+
+    let params = json!({ "id": "kimi-k3.1-pro" });
+    let select_id = app
+        .send_raw_request("hydex/offloadModels/select", Some(params.clone()))
+        .await?;
+    let error: JSONRPCError = timeout(
+        DEFAULT_READ_TIMEOUT,
+        app.read_stream_until_error_message(RequestId::Integer(select_id)),
+    )
+    .await??;
+    assert!(error.error.message.contains("swissai-api-key"));
+    assert_eq!(
+        codex_core::offload_models::list_offload_models(home.path())?.selected,
+        "configured"
+    );
+
+    let key_file = codex_core::offload_models::ensure_swissai_key_file(home.path())?;
+    std::fs::write(key_file, "fixture-swissai-token\n")?;
+    let select_id = app
+        .send_raw_request("hydex/offloadModels/select", Some(params))
+        .await?;
+    let selected: HydexOffloadModelsResponse =
+        timeout(DEFAULT_READ_TIMEOUT, app.read_response(select_id)).await??;
+    assert_eq!(selected.selected, "kimi-k3.1-pro");
+    assert_eq!(
+        codex_core::offload_models::list_offload_models(home.path())?,
+        selected
+    );
+    assert!(!serde_json::to_string(&selected)?.contains("fixture-swissai-token"));
     Ok(())
 }
 

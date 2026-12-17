@@ -91,7 +91,6 @@ impl ModelProvider for GcpModelProvider {
     }
 
     fn approval_review_preferred_model(&self) -> &'static str {
-        // TODO: Switch Guardian to gpt-5.6-luna once it is available on GCP.
         "gpt-6-luna"
     }
 

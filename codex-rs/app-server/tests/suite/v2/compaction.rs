@@ -22,6 +22,8 @@ use codex_app_server_protocol::ThreadCompactStartResponse;
 use codex_app_server_protocol::ThreadForkParams;
 use codex_app_server_protocol::ThreadForkResponse;
 use codex_app_server_protocol::ThreadHistoryMode;
+use codex_app_server_protocol::ThreadInjectItemsParams;
+use codex_app_server_protocol::ThreadInjectItemsResponse;
 use codex_app_server_protocol::ThreadItemPayload;
 use codex_app_server_protocol::ThreadResumeParams;
 use codex_app_server_protocol::ThreadResumeResponse;
@@ -611,6 +613,120 @@ async fn thread_compact_start_triggers_compaction_and_returns_empty_response() -
         )
     );
 
+    Ok(())
+}
+
+#[test_case(false; "readable history compacts locally")]
+#[test_case(true; "unrecoverable checkpoint fails without remote fallback")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn full_manual_compaction_before_first_local_turn(encrypted_checkpoint: bool) -> Result<()> {
+    skip_if_no_network!(Ok(()));
+
+    let primary = responses::start_mock_server().await;
+    let local = responses::start_mock_server().await;
+    let summary = responses::mount_sse_once(
+        &local,
+        responses::sse(vec![
+            responses::ev_assistant_message("summary", "Keep the release draft title."),
+            responses::ev_completed("summary"),
+        ]),
+    )
+    .await;
+    let codex_home = TempDir::new()?;
+    let cwd = TempDir::new()?;
+    compaction_config(&primary.uri(), /*auto_compact_limit*/ 1_000_000)
+        .with_extra_config(&format!(
+            r#"
+[model_providers.mock_provider.capabilities]
+remote_compaction = "v2"
+
+[model_providers.fixture_local]
+name = "Local fixture"
+base_url = "{}/v1"
+wire_api = "responses"
+
+[model_offload]
+enabled = true
+mode = "full"
+provider = "fixture_local"
+model = "fixture-local"
+
+[model_offload.context]
+context_window = 200000
+
+[model_offload.validation]
+enabled = false
+"#,
+            local.uri()
+        ))
+        .write(codex_home.path())?;
+    let mut mcp = TestAppServer::builder()
+        .with_codex_home(codex_home.path())
+        .without_auto_env()
+        .build_initialized_with_timeout(DEFAULT_READ_TIMEOUT)
+        .await?;
+
+    let start = mcp
+        .send_thread_start_request(ThreadStartParams {
+            cwd: Some(cwd.path().to_string_lossy().into_owned()),
+            ephemeral: Some(true),
+            ..Default::default()
+        })
+        .await?;
+    let ThreadStartResponse { thread, .. } =
+        timeout(DEFAULT_READ_TIMEOUT, mcp.read_response(start)).await??;
+    let item = if encrypted_checkpoint {
+        json!({
+            "type": "compaction",
+            "encrypted_content": "fixture without a readable rollout",
+        })
+    } else {
+        json!({
+            "type": "message",
+            "role": "user",
+            "content": [{"type": "input_text", "text": "Keep the release draft title."}],
+        })
+    };
+    let inject = mcp
+        .send_thread_inject_items_request(ThreadInjectItemsParams {
+            thread_id: thread.id.clone(),
+            items: vec![item],
+        })
+        .await?;
+    let _: ThreadInjectItemsResponse =
+        timeout(DEFAULT_READ_TIMEOUT, mcp.read_response(inject)).await??;
+
+    let compact = mcp
+        .send_thread_compact_start_request(ThreadCompactStartParams {
+            thread_id: thread.id.clone(),
+        })
+        .await?;
+    let _: ThreadCompactStartResponse =
+        timeout(DEFAULT_READ_TIMEOUT, mcp.read_response(compact)).await??;
+    let completed: TurnCompletedNotification = timeout(
+        DEFAULT_READ_TIMEOUT,
+        mcp.read_notification("turn/completed"),
+    )
+    .await??;
+    assert_eq!(completed.thread_id, thread.id);
+    assert!(
+        primary
+            .received_requests()
+            .await
+            .expect("primary requests")
+            .iter()
+            .all(|request| request.method.as_str() != "POST")
+    );
+
+    if encrypted_checkpoint {
+        assert_eq!(completed.turn.status, TurnStatus::Failed);
+        assert!(summary.requests().is_empty());
+    } else {
+        assert_eq!(completed.turn.status, TurnStatus::Completed);
+        let request = summary.single_request();
+        assert_eq!(request.body_json()["model"], "fixture-local");
+        assert!(request.inputs_of_type("compaction_trigger").is_empty());
+    }
     Ok(())
 }
 

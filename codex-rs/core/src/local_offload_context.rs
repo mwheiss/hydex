@@ -1,17 +1,98 @@
+use std::sync::atomic::AtomicBool;
+use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use codex_api::AuthProvider;
 use codex_api::HttpTransport;
 use codex_api::Provider;
+use codex_api::Reasoning;
 use codex_api::Request;
 use codex_api::ReqwestTransport;
+use codex_api::ResponsesApiRequest;
+use codex_api::ResponsesApiTools;
+use codex_api::TextControls;
+use codex_api::TransportError;
+use codex_http_client::EncodedJsonBody;
+use codex_http_client::RequestBody;
+use codex_protocol::models::ResponseItem;
 use http::Method;
+use http::StatusCode;
+use serde::Deserialize;
+use serde::Serialize;
 use serde_json::Value;
 use url::Url;
 
 use crate::config::ModelOffloadContextConfig;
 
 const LOCAL_CONTEXT_DISCOVERY_TIMEOUT: Duration = Duration::from_secs(5);
+const LOCAL_INPUT_TOKEN_COUNT_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// NInfer and other Responses servers count the same rendered input as generation.
+/// Send only prompt fields because the counter rejects generation-only options.
+#[derive(Serialize)]
+struct InputTokenCountRequest<'a> {
+    model: &'a str,
+    input: &'a [ResponseItem],
+    #[serde(skip_serializing_if = "Option::is_none")]
+    tools: Option<&'a ResponsesApiTools>,
+    tool_choice: &'a str,
+    parallel_tool_calls: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    reasoning: Option<&'a Reasoning>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    text: Option<&'a TextControls>,
+}
+
+#[derive(Deserialize)]
+struct InputTokenCountResponse {
+    input_tokens: i64,
+}
+
+pub(crate) async fn count_local_input_tokens(
+    provider: &Provider,
+    auth: &dyn AuthProvider,
+    transport: &ReqwestTransport,
+    generation: &ResponsesApiRequest,
+    unsupported: &AtomicBool,
+) -> Option<i64> {
+    if unsupported.load(Ordering::Relaxed) {
+        return None;
+    }
+    let mut body = EncodedJsonBody::encode(&InputTokenCountRequest {
+        model: &generation.model,
+        input: &generation.input,
+        tools: generation.tools.as_ref(),
+        tool_choice: &generation.tool_choice,
+        parallel_tool_calls: generation.parallel_tool_calls,
+        reasoning: generation.reasoning.as_ref(),
+        text: generation.text.as_ref(),
+    })
+    .ok()?;
+    body.omit_from_logs();
+
+    let mut request = provider.build_request(Method::POST, "responses/input_tokens");
+    request.body = Some(RequestBody::EncodedJson(body));
+    request.timeout = Some(LOCAL_INPUT_TOKEN_COUNT_TIMEOUT);
+    request.response_body_limit_bytes = Some(16 * 1024);
+    let request = auth.apply_auth(request.into_prepared().ok()?).await.ok()?;
+    let response = match transport.execute(request).await {
+        Ok(response) => response,
+        Err(TransportError::Http { status, .. })
+            if matches!(
+                status,
+                StatusCode::NOT_FOUND
+                    | StatusCode::METHOD_NOT_ALLOWED
+                    | StatusCode::NOT_IMPLEMENTED
+            ) =>
+        {
+            unsupported.store(true, Ordering::Relaxed);
+            return None;
+        }
+        Err(_) => return None,
+    };
+    let InputTokenCountResponse { input_tokens } = serde_json::from_slice(&response.body).ok()?;
+    (input_tokens >= 0).then_some(input_tokens)
+}
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) struct AdvertisedLocalOffloadContext {

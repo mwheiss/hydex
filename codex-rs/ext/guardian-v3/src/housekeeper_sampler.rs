@@ -77,7 +77,7 @@ impl HousekeeperSampler {
         settings.model_auto_compact_token_limit = None;
         let model = manager
             .models_manager_for_config(&config)
-            .get_model_info("gpt-5.6-luna", &settings)
+            .get_model_info("gpt-6-luna", &settings)
             .await;
         let input_limit = effective_input_token_limit(&model, /*configured_window*/ None);
         let routing = routing_instructions

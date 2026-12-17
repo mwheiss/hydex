@@ -2658,6 +2658,53 @@
             },
             "method": {
               "enum": [
+                "hydex/offloadModels/read"
+              ],
+              "title": "Hydex/offloadModels/readRequestMethod",
+              "type": "string"
+            },
+            "params": {
+              "type": "null"
+            }
+          },
+          "required": [
+            "id",
+            "method"
+          ],
+          "title": "Hydex/offloadModels/readRequest",
+          "type": "object"
+        },
+        {
+          "properties": {
+            "id": {
+              "$ref": "#/definitions/v2/RequestId"
+            },
+            "method": {
+              "enum": [
+                "hydex/offloadModels/select"
+              ],
+              "title": "Hydex/offloadModels/selectRequestMethod",
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/definitions/v2/HydexOffloadModelSelectParams"
+            }
+          },
+          "required": [
+            "id",
+            "method",
+            "params"
+          ],
+          "title": "Hydex/offloadModels/selectRequest",
+          "type": "object"
+        },
+        {
+          "properties": {
+            "id": {
+              "$ref": "#/definitions/v2/RequestId"
+            },
+            "method": {
+              "enum": [
                 "externalAgentConfig/detect"
               ],
               "title": "ExternalAgentConfig/detectRequestMethod",
@@ -15150,6 +15197,66 @@
           "data"
         ],
         "title": "HooksListResponse",
+        "type": "object"
+      },
+      "HydexOffloadModel": {
+        "properties": {
+          "backend": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          },
+          "model": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "label"
+        ],
+        "type": "object"
+      },
+      "HydexOffloadModelSelectParams": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "properties": {
+          "id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "title": "HydexOffloadModelSelectParams",
+        "type": "object"
+      },
+      "HydexOffloadModelsResponse": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "properties": {
+          "models": {
+            "items": {
+              "$ref": "#/definitions/v2/HydexOffloadModel"
+            },
+            "type": "array"
+          },
+          "selected": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "models",
+          "selected"
+        ],
+        "title": "HydexOffloadModelsResponse",
         "type": "object"
       },
       "ImageDetail": {

@@ -52,10 +52,7 @@ async fn async_elastic_classifier_request_history() -> anyhow::Result<()> {
         ]),
     }]])
     .await;
-    for (model, destination) in [
-        ("gpt-5.5", parent.uri()),
-        ("gpt-5.6-luna", classifier.uri()),
-    ] {
+    for (model, destination) in [("gpt-5.5", parent.uri()), ("gpt-6-luna", classifier.uri())] {
         Mock::given(matchers::method("POST"))
             .and(matchers::path("/v1/responses"))
             .and(matchers::body_partial_json(json!({"model": model})))

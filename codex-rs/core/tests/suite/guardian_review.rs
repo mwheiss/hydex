@@ -1140,7 +1140,7 @@ async fn guardian_requests_record_only_their_own_tool_calls() -> Result<()> {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[test_case(CodexAuth::from_api_key("test-api-key"), "/v1", "gpt-5.6-luna"; "api_key_uses_luna_with_responses_lite")]
+#[test_case(CodexAuth::from_api_key("test-api-key"), "/v1", "gpt-6-luna"; "api_key_uses_luna_with_responses_lite")]
 #[test_case(CodexAuth::create_dummy_chatgpt_auth_for_testing(), "/backend-api/codex", "codex-auto-review"; "chatgpt_uses_codex_auto_review")]
 #[test_case(CodexAuth::Headers(AuthHeaders::new(http::HeaderMap::new())), "/api/codex", "codex-auto-review"; "header_auth_uses_codex_auto_review_on_direct_backend")]
 #[test_case(CodexAuth::Headers(AuthHeaders::new(http::HeaderMap::new())), "/v1", "codex-auto-review"; "header_auth_marks_guardian_on_custom_url")]
@@ -1175,7 +1175,7 @@ async fn guardian_session_prewarms_and_is_reused_for_first_review(
         .find(|model| model.slug == expected_model)
         .expect("bundled Guardian review model");
     let use_responses_lite = review_model.use_responses_lite;
-    if expected_model == "gpt-5.6-luna" {
+    if expected_model == "gpt-6-luna" {
         assert!(use_responses_lite, "Luna must use Responses Lite");
     }
 

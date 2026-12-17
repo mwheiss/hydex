@@ -99,7 +99,7 @@ pub type ProviderAccountResult = std::result::Result<ProviderAccountState, Provi
 /// require a backend-specific model ID.
 pub const DEFAULT_APPROVAL_REVIEW_PREFERRED_MODEL: &str = "codex-auto-review";
 
-const API_KEY_APPROVAL_REVIEW_PREFERRED_MODEL: &str = "gpt-5.6-luna";
+const API_KEY_APPROVAL_REVIEW_PREFERRED_MODEL: &str = "gpt-6-luna";
 
 const FEDRAMP_API_BASE_URL: &str = "https://gov.api.openai.com/v1";
 

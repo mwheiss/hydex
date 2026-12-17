@@ -1,6 +1,4 @@
 use crate::McpRefreshReason;
-use crate::SleepFuture;
-use crate::SleepRequest;
 use crate::agent::LocalAgentControl;
 use codex_mcp::McpServerKey;
 use codex_protocol::ContextWindowId;
@@ -11668,7 +11666,7 @@ async fn first_offloaded_turn_persists_offload_marker_for_resume() {
     .reasoning_summary = ReasoningSummaryConfig::Detailed;
 
     session
-        .record_context_updates_and_set_reference_context_item(&step_context)
+        .record_step_context(&step_context, /*with_input*/ false)
         .await
         .expect("context update should be recorded");
     let window_id = session.current_window_id().await;

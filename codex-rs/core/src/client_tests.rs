@@ -2951,6 +2951,7 @@ async fn local_response_stream_does_not_double_count_deltas_and_completed_items(
             token_usage: None,
             usage_metadata: None,
             reasoning_removals: None,
+            engine_timing: None,
             end_turn: Some(true),
         }),
     ]);
@@ -2992,6 +2993,7 @@ async fn response_stream_without_local_limit_preserves_primary_behavior() {
             token_usage: None,
             usage_metadata: None,
             reasoning_removals: None,
+            engine_timing: None,
             end_turn: Some(true),
         }),
     ]);

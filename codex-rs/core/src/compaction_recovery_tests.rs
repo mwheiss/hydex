@@ -63,6 +63,7 @@ fn completed_event() -> ResponseEvent {
         token_usage: None,
         usage_metadata: None,
         reasoning_removals: None,
+        engine_timing: None,
         end_turn: Some(true),
     }
 }

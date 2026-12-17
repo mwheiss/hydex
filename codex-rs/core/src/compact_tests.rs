@@ -189,6 +189,7 @@ async fn local_compaction_retries_preserve_instructions_and_tool_metadata(
     run_compact_task(
         Arc::clone(&session),
         step,
+        session.services.model_client.new_session(),
         world_state,
         vec![ResolvedUserInput::text(
             "Summarize the conversation.".to_string(),

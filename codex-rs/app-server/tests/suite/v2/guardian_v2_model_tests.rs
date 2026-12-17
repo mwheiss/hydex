@@ -244,7 +244,7 @@ computer_use_only = false
         AuthCredentialsStoreMode::File,
     )?;
     let config = load_default_config_for_test(&codex_home).await;
-    let models = [MODEL, "gpt-5.6-luna", "gpt-6.1-sol"]
+    let models = [MODEL, "gpt-6-luna", "gpt-6.1-sol"]
         .into_iter()
         .map(|slug| {
             let mut info = codex_core::test_support::construct_model_info_offline(slug, &config);
@@ -345,7 +345,7 @@ computer_use_only = false
             .collect::<Vec<_>>(),
         expected_guardian_programs
             .iter()
-            .map(|program| (json!("gpt-5.6-luna"), program.clone()))
+            .map(|program| (json!("gpt-6-luna"), program.clone()))
             .collect::<Vec<_>>()
     );
     let guardian_requests = state

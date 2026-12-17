@@ -2347,6 +2347,31 @@ class HooksListParams(BaseModel):
     ] = None
 
 
+class HydexOffloadModel(BaseModel):
+    model_config = ConfigDict(
+        populate_by_name=True,
+    )
+    backend: str | None = None
+    id: str
+    label: str
+    model: str | None = None
+
+
+class HydexOffloadModelSelectParams(BaseModel):
+    model_config = ConfigDict(
+        populate_by_name=True,
+    )
+    id: str
+
+
+class HydexOffloadModelsResponse(BaseModel):
+    model_config = ConfigDict(
+        populate_by_name=True,
+    )
+    models: list[HydexOffloadModel]
+    selected: str
+
+
 class ImageDetail(Enum):
     auto = "auto"
     low = "low"
@@ -8937,6 +8962,29 @@ class ConfigReadRequest(BaseModel):
     params: ConfigReadParams
 
 
+class HydexOffloadModelsReadRequest(BaseModel):
+    model_config = ConfigDict(
+        populate_by_name=True,
+    )
+    id: RequestId
+    method: Annotated[
+        Literal["hydex/offloadModels/read"], Field(title="Hydex/offloadModels/readRequestMethod")
+    ]
+    params: Annotated[None, Field(None)] = None
+
+
+class HydexOffloadModelsSelectRequest(BaseModel):
+    model_config = ConfigDict(
+        populate_by_name=True,
+    )
+    id: RequestId
+    method: Annotated[
+        Literal["hydex/offloadModels/select"],
+        Field(title="Hydex/offloadModels/selectRequestMethod"),
+    ]
+    params: HydexOffloadModelSelectParams
+
+
 class ExternalAgentConfigDetectRequest(BaseModel):
     model_config = ConfigDict(
         populate_by_name=True,
@@ -15060,6 +15108,8 @@ class ClientRequest(
         | CommandExecTerminateRequest
         | CommandExecResizeRequest
         | ConfigReadRequest
+        | HydexOffloadModelsReadRequest
+        | HydexOffloadModelsSelectRequest
         | ExternalAgentConfigDetectRequest
         | ExternalAgentConfigImportRequest
         | ExternalAgentConfigImportRecordHistoryRequest
@@ -15173,6 +15223,8 @@ class ClientRequest(
         | CommandExecTerminateRequest
         | CommandExecResizeRequest
         | ConfigReadRequest
+        | HydexOffloadModelsReadRequest
+        | HydexOffloadModelsSelectRequest
         | ExternalAgentConfigDetectRequest
         | ExternalAgentConfigImportRequest
         | ExternalAgentConfigImportRecordHistoryRequest

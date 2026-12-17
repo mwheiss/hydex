@@ -1,0 +1,49 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "definitions": {
+    "HydexOffloadModel": {
+      "properties": {
+        "backend": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "id": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        },
+        "model": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "label"
+      ],
+      "type": "object"
+    }
+  },
+  "properties": {
+    "models": {
+      "items": {
+        "$ref": "#/definitions/HydexOffloadModel"
+      },
+      "type": "array"
+    },
+    "selected": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "models",
+    "selected"
+  ],
+  "title": "HydexOffloadModelsResponse",
+  "type": "object"
+}

@@ -488,7 +488,7 @@ async fn async_guardian_filters_additional_context(include_additional_context: b
     let server = start_mock_server().await;
     mount_sse_once_match(
         &server,
-        body_partial_json(json!({"model": "gpt-5.6-luna"})),
+        body_partial_json(json!({"model": "gpt-6-luna"})),
         sse(vec![
             ev_assistant_message("score", "high"),
             ev_completed("score"),
@@ -573,7 +573,7 @@ async fn async_guardian_filters_additional_context(include_additional_context: b
     let requests = received_responses_requests(&server).await;
     let classifier_requests = requests
         .iter()
-        .filter(|request| request.body_json()["model"] == "gpt-5.6-luna")
+        .filter(|request| request.body_json()["model"] == "gpt-6-luna")
         .collect::<Vec<_>>();
     let [request] = classifier_requests.as_slice() else {
         panic!(

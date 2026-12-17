@@ -4,6 +4,7 @@ use std::sync::Arc;
 use crate::config_manager::ConfigManager;
 use crate::config_manager_service::ConfigManagerError;
 use crate::error_code::internal_error;
+use crate::error_code::invalid_params;
 use crate::error_code::invalid_request;
 use crate::model_catalog::ModelCatalog;
 use crate::otel_config::map_otel_requirements_to_api;
@@ -33,6 +34,7 @@ use codex_app_server_protocol::ConfiguredHookMatcherGroup;
 use codex_app_server_protocol::ExperimentalFeatureEnablementSetParams;
 use codex_app_server_protocol::ExperimentalFeatureEnablementSetResponse;
 use codex_app_server_protocol::FeedbackRequirements;
+use codex_app_server_protocol::HydexOffloadModelsResponse;
 use codex_app_server_protocol::InAppBrowserRequirements;
 use codex_app_server_protocol::JSONRPCErrorError;
 use codex_app_server_protocol::ManagedHooksRequirements;
@@ -108,6 +110,19 @@ impl ConfigRequestProcessor {
             model_catalog,
             analytics_events_client,
         }
+    }
+
+    pub(crate) fn offload_models(
+        &self,
+        select: Option<&str>,
+    ) -> Result<HydexOffloadModelsResponse, JSONRPCErrorError> {
+        let codex_home = self.config_manager.codex_home();
+        if let Some(id) = select {
+            codex_core::offload_models::select_offload_model(codex_home, id)
+                .map_err(|err| invalid_params(err.to_string()))?;
+        }
+        codex_core::offload_models::list_offload_models(codex_home)
+            .map_err(|err| internal_error(err.to_string()))
     }
 
     pub(crate) async fn read(

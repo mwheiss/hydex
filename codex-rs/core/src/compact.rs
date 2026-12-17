@@ -172,15 +172,14 @@ pub(crate) async fn run_inline_auto_compact_task(
     sess: Arc<Session>,
     step_context: Arc<StepContext>,
     replacement_step_context: Arc<StepContext>,
+    client_session: ModelClientSession,
     world_state: Arc<WorldState>,
     reason: CompactionReason,
     phase: CompactionPhase,
 ) -> CodexResult<bool> {
     let local_handoff_role = compaction_handoff_role(
         &step_context.turn,
-        sess.services
-            .model_client
-            .effective_model_offload_compaction_policy()
+        client_session.effective_model_offload_compaction_policy()
             == ModelOffloadCompactionPolicy::Local,
     );
     let prompt = local_compaction_prompt(&step_context.turn, local_handoff_role).to_owned();
@@ -190,6 +189,7 @@ pub(crate) async fn run_inline_auto_compact_task(
         sess,
         step_context,
         replacement_step_context,
+        client_session,
         input,
         world_state,
         CompactionTurnMetadata::new(
@@ -205,6 +205,7 @@ pub(crate) async fn run_inline_auto_compact_task(
 pub(crate) async fn run_compact_task(
     sess: Arc<Session>,
     step_context: Arc<StepContext>,
+    client_session: ModelClientSession,
     world_state: Arc<WorldState>,
     input: Vec<ResolvedUserInput>,
 ) -> CodexResult<()> {
@@ -212,6 +213,7 @@ pub(crate) async fn run_compact_task(
         sess.clone(),
         Arc::clone(&step_context),
         step_context,
+        client_session,
         input,
         world_state,
         CompactionTurnMetadata::new(
@@ -271,6 +273,7 @@ async fn run_compact_task_inner(
     sess: Arc<Session>,
     step_context: Arc<StepContext>,
     replacement_step_context: Arc<StepContext>,
+    client_session: ModelClientSession,
     input: Vec<ResolvedUserInput>,
     world_state: Arc<WorldState>,
     compaction_metadata: CompactionTurnMetadata,
@@ -308,6 +311,7 @@ async fn run_compact_task_inner(
         Arc::clone(&sess),
         step_context,
         replacement_step_context,
+        client_session,
         input,
         world_state,
         compaction_metadata,
@@ -359,6 +363,7 @@ async fn run_compact_task_inner_impl(
     sess: Arc<Session>,
     step_context: Arc<StepContext>,
     replacement_step_context: Arc<StepContext>,
+    mut client_session: ModelClientSession,
     input: Vec<ResolvedUserInput>,
     world_state: Arc<WorldState>,
     compaction_metadata: CompactionTurnMetadata,
@@ -375,7 +380,6 @@ async fn run_compact_task_inner_impl(
     }
     let (initial_input_for_turn, _) =
         ResolvedUserInput::into_message(&input, LocalImagePreparation::Process);
-    let mut client_session = sess.services.model_client.new_session();
     let responses_metadata = sess
         .compaction_responses_metadata(&step_context, compaction_metadata)
         .await;

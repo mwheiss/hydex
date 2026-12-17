@@ -1652,6 +1652,17 @@ client_request_definitions! {
         serialization: global_shared_read("config"),
         response: v2::ConfigReadResponse,
     },
+    HydexOffloadModelsRead => "hydex/offloadModels/read" {
+        params: #[ts(type = "undefined")] #[serde(skip_serializing_if = "Option::is_none")] Option<()>,
+        serialization: global_shared_read("hydex-offload-model"),
+        response: v2::HydexOffloadModelsResponse,
+    },
+    HydexOffloadModelSelect => "hydex/offloadModels/select" {
+        params: v2::HydexOffloadModelSelectParams,
+        serialization: global("hydex-offload-model"),
+        manual_payload_conversion: manual,
+        response: v2::HydexOffloadModelsResponse,
+    },
     ExternalAgentConfigDetect => "externalAgentConfig/detect" {
         params: v2::ExternalAgentConfigDetectParams,
         serialization: global("external-agent-detect"),

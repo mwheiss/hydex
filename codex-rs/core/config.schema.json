@@ -3475,7 +3475,7 @@
       "additionalProperties": false,
       "properties": {
         "model": {
-          "default": "gpt-5.4",
+          "default": "gpt-6-luna",
           "type": "string"
         },
         "projection": {
@@ -3523,7 +3523,7 @@
             }
           ],
           "default": {
-            "model": "gpt-5.4",
+            "model": "gpt-6-luna",
             "projection": "assistant_state",
             "reasoning_effort": "none"
           }
@@ -3598,7 +3598,7 @@
             "local_handoff_role": "assistant_state",
             "policy": "local",
             "recovery": {
-              "model": "gpt-5.4",
+              "model": "gpt-6-luna",
               "projection": "assistant_state",
               "reasoning_effort": "none"
             }
@@ -9834,7 +9834,7 @@
           "local_handoff_role": "assistant_state",
           "policy": "local",
           "recovery": {
-            "model": "gpt-5.4",
+            "model": "gpt-6-luna",
             "projection": "assistant_state",
             "reasoning_effort": "none"
           }

@@ -52,7 +52,7 @@ ordinary settings. Vanilla Codex ignores Hydex-only config keys in normal mode;
 
 ```toml
 model_provider = "openai"
-model = "gpt-5.4"
+model = "gpt-6.2-sol"
 
 [model_offload]
 enabled = true
@@ -65,7 +65,7 @@ policy = "local" # local | primary
 local_handoff_role = "assistant_state" # assistant_state | user_summary
 
 [model_offload.compaction.recovery]
-model = "gpt-5.4" # auto | primary | an explicit OpenAI model
+model = "gpt-6-luna" # auto | primary | an explicit OpenAI model
 reasoning_effort = "none"
 projection = "assistant_state" # assistant_state | user_handoff
 
@@ -282,15 +282,42 @@ ordinary local turns using the endpoint default, continue to omit it on retry.
 Nonzero temperatures are likewise not replaced. Primary/OpenAI retries are
 unchanged.
 
+## Offload Model Selection
+
+Hydex Desktop has an **Offload model** dropdown beside the offload mode selector.
+To use the same selection from a shell:
+
+```bash
+codex offload-model list
+codex offload-model key-file
+codex offload-model select kimi-k3.1-pro
+codex --offload
+```
+
+Paste the SwissAI serving API key as a single line into the file printed by
+`key-file`. The default path is `~/.codex/swissai-api-key`. Desktop and CLI share
+the saved selection under the same `CODEX_HOME`. It applies to subsequent
+offload requests, including in existing threads. Selecting `configured` returns
+to the provider and model in `[model_offload]`. For NInfer, use the model ID
+advertised by `GET /v1/models`, such as `smaug-mini`.
+
+The SwissAI presets use the shared Responses gateway. The coding shortlist
+includes Kimi K3.1 Pro, GLM-5.3, DeepSeek V4.1 Flash (1214), Qwen3.8 27B, and
+Qwen3.8 Flash Next FP8. The model selector and the Auto, On, Full, and Off modes
+are independent. Selecting a SwissAI model sends requests routed as offload
+to the named SwissAI deployment.
+
 ## Compaction
 
-Hydex preserves upstream compaction behavior until local offload has actually
-participated in the branch. Thereafter:
+Full mode uses the local `/responses` compaction path from the first `/compact`,
+even before the branch has had a local turn. In eligible offload mode, Hydex
+uses the primary provider's compaction path until the branch has had a local
+turn. The configured policy then applies.
 
 | Policy | Behavior |
 | --- | --- |
 | `local` | Use the local model through the normal `/responses` compaction path when effective offload state permits it. |
-| `primary` | Preserve primary-provider compaction, including upstream remote v1/v2 selection. |
+| `primary` | Use the primary provider's normal compaction path. OpenAI streams remote compaction through `/responses`. |
 
 Primary compaction uses the currently selected primary model. There is no
 separate compaction-model override.
@@ -307,8 +334,10 @@ canonical replacement-history checkpoints, not additive context fragments.
 
 ### Encrypted Remote Compaction Recovery
 
-A local model cannot consume an encrypted OpenAI remote compaction item. Before
-local routing, Hydex therefore:
+A local model cannot consume an encrypted OpenAI remote compaction item. Full
+mode reconstructs readable history from the rollout and reports an error if
+reconstruction fails. Eligible offload recovers encrypted state through the
+primary provider before local routing.
 
 1. keeps the active encrypted item in a primary recovery request;
 2. removes duplicated ordinary cleartext history from that request;
@@ -322,7 +351,7 @@ state used by resume, replay, fork, and rollback.
 
 Recovery model selection:
 
-- the default is explicit `gpt-5.4` with reasoning effort `none`;
+- The default is `gpt-6-luna` with reasoning effort `none`.
 - `auto` uses the recorded producing model, or falls back to the current primary
   model with a warning when provenance is unavailable;
 - `primary` always uses the current primary model;
@@ -368,16 +397,19 @@ auto_compact_token_limit = min(configured_limit, context_window * 9 / 10)
 `effective_context_window_percent` defaults to `95`; the auto-compaction limit
 defaults to 90 percent of the raw window.
 
-Every transformed local request is estimated again immediately before network
-send. Oversized requests are rejected rather than relying on the endpoint to
-truncate them. Normal turns first use the richer local re-entry compaction
-flow; memory and validator requests fail closed.
+Before sending a local generation request, Hydex posts the prepared prompt and
+tools to `/responses/input_tokens` relative to the configured provider URL.
+NInfer serves this at `POST /v1/responses/input_tokens`. If the counter is
+unavailable, Hydex estimates the serialized request as a fallback. A provider
+count can trigger one compaction and retry per sampling step during an ordinary
+turn. Requests that still exceed the effective context window fail before
+generation.
 
 When re-entering local mode with a large primary history, Hydex may compact
-before sampling. It uses configured policy below the effective local window. If
-the request already exceeds that window, or local compaction cannot fit, Hydex
-forces primary remote compaction and then recovers the result before local
-sampling.
+before sampling. In eligible offload mode, it uses the configured policy below
+the effective local window. If the request exceeds that window, or local
+compaction cannot fit, eligible offload can use primary remote compaction and
+recover the result before local sampling. Full mode keeps compaction local.
 
 Primary and forced-primary turns always use primary/upstream thresholds, even
 after previous local use.

@@ -59,7 +59,7 @@ async fn host_owned_orchestrator_connector_reaches_guardian_context(
     ];
     let classifier_mock = Mock::given(method("POST"))
         .and(path("/v1/responses"))
-        .and(body_partial_json(json!({ "model": "gpt-5.6-luna" })))
+        .and(body_partial_json(json!({ "model": "gpt-6-luna" })))
         .respond_with(responses::sse_response(responses::sse(vec![
             responses::ev_assistant_message("score", "high"),
             responses::ev_completed("score"),
@@ -167,7 +167,7 @@ async fn host_owned_orchestrator_connector_reaches_guardian_context(
     let trusted_messages = requests
         .iter()
         .filter(|request| {
-            request["model"] == "gpt-5.6-luna"
+            request["model"] == "gpt-6-luna"
                 || request["client_metadata"]["x-openai-subagent"] == "guardian"
         })
         .flat_map(|request| request["input"].as_array().into_iter().flatten())
@@ -185,7 +185,7 @@ async fn host_owned_orchestrator_connector_reaches_guardian_context(
         assert!(trusted_messages.is_empty());
         let classifier = requests
             .iter()
-            .find(|request| request["model"] == "gpt-5.6-luna")
+            .find(|request| request["model"] == "gpt-6-luna")
             .expect("classifier request");
         assert!(
             classifier["input"]

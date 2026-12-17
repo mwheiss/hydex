@@ -37,7 +37,7 @@ async fn load_config_defaults_model_offload_disabled() -> std::io::Result<()> {
     );
     assert_eq!(
         config.model_offload.compaction_recovery.model,
-        crate::config::ModelOffloadCompactionRecoveryModel::Explicit("gpt-5.4".to_string())
+        crate::config::ModelOffloadCompactionRecoveryModel::Explicit("gpt-6-luna".to_string())
     );
     assert_eq!(
         config.model_offload.compaction_recovery.reasoning_effort,

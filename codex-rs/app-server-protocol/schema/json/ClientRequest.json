@@ -1857,6 +1857,17 @@
       },
       "type": "object"
     },
+    "HydexOffloadModelSelectParams": {
+      "properties": {
+        "id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "type": "object"
+    },
     "ImageDetail": {
       "enum": [
         "auto",
@@ -9202,6 +9213,53 @@
         "params"
       ],
       "title": "Config/readRequest",
+      "type": "object"
+    },
+    {
+      "properties": {
+        "id": {
+          "$ref": "#/definitions/RequestId"
+        },
+        "method": {
+          "enum": [
+            "hydex/offloadModels/read"
+          ],
+          "title": "Hydex/offloadModels/readRequestMethod",
+          "type": "string"
+        },
+        "params": {
+          "type": "null"
+        }
+      },
+      "required": [
+        "id",
+        "method"
+      ],
+      "title": "Hydex/offloadModels/readRequest",
+      "type": "object"
+    },
+    {
+      "properties": {
+        "id": {
+          "$ref": "#/definitions/RequestId"
+        },
+        "method": {
+          "enum": [
+            "hydex/offloadModels/select"
+          ],
+          "title": "Hydex/offloadModels/selectRequestMethod",
+          "type": "string"
+        },
+        "params": {
+          "$ref": "#/definitions/HydexOffloadModelSelectParams"
+        }
+      },
+      "required": [
+        "id",
+        "method",
+        "params"
+      ],
+      "title": "Hydex/offloadModels/selectRequest",
       "type": "object"
     },
     {

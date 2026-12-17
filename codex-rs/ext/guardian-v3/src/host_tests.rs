@@ -126,7 +126,7 @@ async fn activity_routes_committed_posts_in_source_order(in_memory: bool) -> any
         .with_thread_extension(PreserveReviewWrites)
         .with_home(home)
         .with_history_mode(ThreadHistoryMode::Paginated)
-        .with_model_info_override("gpt-5.6-luna", |_| {})
+        .with_model_info_override("gpt-6-luna", |_| {})
         .with_config(|config| {
             config.approvals_reviewer = ApprovalsReviewer::User;
         })

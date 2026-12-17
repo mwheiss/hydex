@@ -48,7 +48,9 @@ not guess from application or extension marketing versions.
 - Local/offload routes never receive OpenAI/ChatGPT tokens, account headers, attestation, or Agent
   Identity headers.
 - Local transforms are wire-only; canonical history retains namespace/name pairs.
-- Remote compaction v1/v2 remains primary unless local routing explicitly recovers/projects it.
+- Remote compaction uses the primary provider's streaming `/responses` path. Eligible offload can
+  recover an encrypted checkpoint through the primary provider. Full mode reconstructs readable
+  history from the rollout and runs `/compact` locally from the first use.
 - `web.run` remains executable through the primary Codex search endpoint during local inference.
 - Memory routing changes only under Hydex offload configuration; vanilla/no-offload stays upstream.
 - Preserve Hydex commit boundaries and fail closed on unresolved conflicts.

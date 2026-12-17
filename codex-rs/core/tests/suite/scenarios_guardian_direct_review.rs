@@ -630,7 +630,7 @@ async fn intercepted_patch_rewrite_requires_fresh_guardian_review(
     }]])
     .await;
     for (model, destination) in [
-        ("gpt-5.6-luna", classifier.uri()),
+        ("gpt-6-luna", classifier.uri()),
         ("gpt-5.5", reviewer.uri()),
     ] {
         Mock::given(matchers::method("POST"))
@@ -643,7 +643,7 @@ async fn intercepted_patch_rewrite_requires_fresh_guardian_review(
             .with_priority(/*p*/ 1)
             .expect(if model == "gpt-5.5" && !input_is_rewritten {
                 0..=1
-            } else if model == "gpt-5.6-luna" && !input_is_rewritten {
+            } else if model == "gpt-6-luna" && !input_is_rewritten {
                 1..=2
             } else {
                 1..=1

@@ -28,6 +28,7 @@
 use codex_login::AuthOwner;
 use std::collections::HashMap;
 use std::io::Write;
+use std::path::Path;
 use std::sync::Arc;
 use std::sync::Mutex as StdMutex;
 use std::sync::OnceLock;
@@ -152,8 +153,12 @@ use crate::responses_metadata::CLIENT_SESSION_VIRTUAL_HEADER;
 use crate::local_offload::LocalOffloadToolNameMap;
 use crate::local_offload::transform_request_for_local_offload;
 use crate::local_offload_context::AdvertisedLocalOffloadContext;
+use crate::local_offload_context::count_local_input_tokens;
 use crate::local_offload_context::discover_local_offload_context;
 use crate::local_output_validation::local_output_stream_max_bytes;
+use crate::offload_models::SwissAiModel;
+use crate::offload_models::read_swissai_key;
+use crate::offload_models::selected_swissai_model;
 use crate::responses_metadata::CodexResponsesMetadata;
 use crate::responses_metadata::CodexResponsesRequestKind;
 use crate::responses_metadata::subagent_header_value;
@@ -433,6 +438,8 @@ pub struct ModelClient {
     quote_guardian_replies: bool,
     usage_attribution_policy: UsageAttributionPolicy,
     state: Arc<ModelClientState>,
+    offload_selection_home: Option<Arc<Path>>,
+    offload_selection: OffloadSelection,
     agent_identity_policy: AgentIdentityAuthPolicy,
     prompt_cache_key_policy: PromptCacheKey,
     session_id_override: Option<String>,
@@ -446,6 +453,17 @@ pub struct ModelClient {
     // Resolved once when the session is created, like other session feature flags.
     api_key_cyber_access_programs: cyber_access_program::ApiKeyCyberAccessPrograms,
     required_cyber_access_programs: Option<Arc<cyber_access_program::RequiredCyberAccessPrograms>>,
+}
+
+#[derive(Debug, Clone)]
+enum OffloadSelection {
+    Unpinned,
+    Configured,
+    SwissAi {
+        model: &'static SwissAiModel,
+        provider: SharedModelProvider,
+    },
+    Unreadable(Arc<str>),
 }
 
 const OFFLOAD_OVERRIDE_UNSET: u8 = 0;
@@ -513,6 +531,8 @@ pub struct ModelClientSession {
     websocket_generation: u64,
     force_primary_for_responses_requests: Arc<AtomicBool>,
     local_offload_context: OnceLock<ModelOffloadContextConfig>,
+    local_input_token_count_unsupported: AtomicBool,
+    local_sampling_budget: Option<LocalSamplingBudget>,
     /// Turn state for sticky routing.
     ///
     /// This is an `OnceLock` that stores the turn state value received from the server
@@ -525,6 +545,11 @@ pub struct ModelClientSession {
     /// appends, or continuation requests), and must not send it between different turns.
     /// An auth ownership change clears it so the new owner gets fresh routing state.
     turn_state: Arc<OnceLock<String>>,
+}
+
+struct LocalSamplingBudget {
+    auto_compact_limit: Option<i64>,
+    rejected_input_tokens: OnceLock<i64>,
 }
 
 /// Executes HTTP Responses requests without owning a turn's WebSocket state.
@@ -837,6 +862,8 @@ impl ModelClient {
             && !memory_consolidation;
         Self {
             quote_guardian_replies: false,
+            offload_selection_home: None,
+            offload_selection: OffloadSelection::Unpinned,
             state: Arc::new(ModelClientState {
                 thread_id,
                 context_ids,
@@ -890,6 +917,11 @@ impl ModelClient {
                 cyber_access_program::ApiKeyCyberAccessPrograms::UnsupportedProvider,
             required_cyber_access_programs: None,
         }
+    }
+
+    pub(crate) fn with_offload_selection_home(mut self, codex_home: &Path) -> Self {
+        self.offload_selection_home = Some(Arc::from(codex_home));
+        self
     }
 
     pub(crate) fn with_executed_tool_calls(mut self, recorder: ExecutedToolCalls) -> Self {
@@ -1002,6 +1034,12 @@ impl ModelClient {
     /// This constructor does not perform network I/O itself; the session opens a websocket lazily
     /// when the first stream request is issued.
     pub fn new_session(&self) -> ModelClientSession {
+        let mut session = self.new_session_with_pinned_offload();
+        session.refresh_offload_selection();
+        session
+    }
+
+    fn new_session_with_pinned_offload(&self) -> ModelClientSession {
         let auth_owner = self.auth_owner();
         let (mut websocket_session, websocket_generation) = {
             let mut state = self.websocket_state();
@@ -1018,6 +1056,11 @@ impl ModelClient {
             websocket_generation,
             force_primary_for_responses_requests: Arc::new(AtomicBool::new(false)),
             local_offload_context: OnceLock::new(),
+            local_input_token_count_unsupported: AtomicBool::new(matches!(
+                self.offload_selection,
+                OffloadSelection::SwissAi { .. }
+            )),
+            local_sampling_budget: None,
             turn_state: Arc::new(OnceLock::new()),
         }
     }
@@ -1043,7 +1086,7 @@ impl ModelClient {
         runtime_override: Option<ModelOffloadRuntimeOverride>,
     ) -> CodexResult<()> {
         if runtime_override.is_some_and(ModelOffloadRuntimeOverride::effective_enabled)
-            && self.state.offload_provider.is_none()
+            && !self.has_offload_target()
         {
             return Err(CodexErr::InvalidRequest(
                 "Cannot enable model offload: model_offload.provider is not configured or invalid."
@@ -1065,8 +1108,22 @@ impl ModelClient {
 
     pub(crate) fn local_offload_enabled_for_turns(&self) -> bool {
         self.effective_model_offload_enabled()
-            && self.state.offload_provider.is_some()
+            && self.has_offload_target()
             && (self.full_local_offload_enabled() || self.session_source_allows_local_offload())
+    }
+
+    fn has_offload_target(&self) -> bool {
+        match self.offload_selection {
+            OffloadSelection::SwissAi { .. } | OffloadSelection::Unreadable(_) => true,
+            OffloadSelection::Configured => self.state.offload_provider.is_some(),
+            OffloadSelection::Unpinned => {
+                self.state.offload_provider.is_some()
+                    || self
+                        .offload_selection_home
+                        .as_deref()
+                        .is_some_and(|home| !matches!(selected_swissai_model(home), Ok(None)))
+            }
+        }
     }
 
     pub(crate) fn full_local_offload_enabled(&self) -> bool {
@@ -1094,7 +1151,7 @@ impl ModelClient {
         if matches!(
             runtime_override,
             Some(ModelOffloadCompactionRuntimeOverride::Local)
-        ) && self.state.offload_provider.is_none()
+        ) && !self.has_offload_target()
         {
             return Err(CodexErr::InvalidRequest(
                 "Cannot enable local compaction: model_offload.provider is not configured or invalid."
@@ -1934,9 +1991,15 @@ impl ModelClient {
 
     fn provider_for_route(&self, route: ModelRequestRoute) -> Result<&SharedModelProvider> {
         if route.is_local_offload() {
-            self.state.offload_provider.as_ref().ok_or_else(|| {
-                CodexErr::InvalidRequest("Local offload provider is not configured.".to_string())
-            })
+            match &self.offload_selection {
+                OffloadSelection::SwissAi { provider, .. } => Ok(provider),
+                OffloadSelection::Unreadable(err) => Err(CodexErr::InvalidRequest(err.to_string())),
+                _ => self.state.offload_provider.as_ref().ok_or_else(|| {
+                    CodexErr::InvalidRequest(
+                        "Local offload provider is not configured.".to_string(),
+                    )
+                }),
+            }
         } else {
             Ok(&self.state.provider)
         }
@@ -1952,14 +2015,31 @@ impl ModelClient {
         let model_provider = self.provider_for_route(route)?;
         // Bypass primary workspace routing and Agent Identity for local providers.
         let api_provider = model_provider.api_provider().await?;
-        let api_auth = model_provider.api_auth().await?;
+        let (api_auth, redirect_policy) = match &self.offload_selection {
+            OffloadSelection::SwissAi { .. } => {
+                let home = self.offload_selection_home.as_deref().ok_or_else(|| {
+                    CodexErr::InvalidRequest("SwissAI offload requires a Codex home.".to_owned())
+                })?;
+                let key = read_swissai_key(home)
+                    .map_err(|err| CodexErr::InvalidRequest(err.to_string()))?;
+                (
+                    Arc::new(codex_model_provider::BearerAuthProvider::new(key))
+                        as SharedAuthProvider,
+                    ClientRedirectPolicy::Reject,
+                )
+            }
+            _ => (
+                model_provider.api_auth().await?,
+                ClientRedirectPolicy::Default,
+            ),
+        };
         Ok(CurrentClientSetup {
             auth: None,
             auth_owner: None,
             auth_revision: None,
             api_provider,
             http_client_factory: self.http_client_factory.clone(),
-            redirect_policy: ClientRedirectPolicy::Default,
+            redirect_policy,
             api_auth,
             agent_identity_telemetry: None,
             runtime_id: None,
@@ -2060,6 +2140,9 @@ impl ModelClient {
         _responses_metadata: Option<&CodexResponsesMetadata>,
     ) -> Option<String> {
         if route.is_local_offload() {
+            if let OffloadSelection::SwissAi { model, .. } = self.offload_selection {
+                return Some(model.deployment().to_owned());
+            }
             return self.state.offload_model.clone();
         }
         None
@@ -2101,7 +2184,7 @@ impl ModelClient {
         responses_metadata: &CodexResponsesMetadata,
     ) -> bool {
         self.state.offload_memory_mode == ModelOffloadMemoryMode::Local
-            && self.state.offload_provider.is_some()
+            && self.has_offload_target()
             && (matches!(
                 responses_metadata.request_kind,
                 Some(CodexResponsesRequestKind::Memory)
@@ -2124,7 +2207,7 @@ impl ModelClient {
         &self,
         responses_metadata: &CodexResponsesMetadata,
     ) -> bool {
-        self.state.offload_provider.is_some()
+        self.has_offload_target()
             && matches!(
                 responses_metadata.request_kind,
                 Some(CodexResponsesRequestKind::LocalOutputValidation)
@@ -2324,6 +2407,44 @@ impl ModelClientSession {
         self.client.active_websocket_generation() == Some(self.websocket_generation)
     }
 
+    pub(crate) fn refresh_offload_selection(&mut self) {
+        let selected = self
+            .client
+            .offload_selection_home
+            .as_deref()
+            .map_or(Ok(None), selected_swissai_model);
+        self.client.offload_selection = match selected {
+            Ok(Some(model)) => OffloadSelection::SwissAi {
+                model,
+                provider: create_model_provider(model.provider(), /*auth_manager*/ None),
+            },
+            Ok(None)
+                if self.client.offload_selection_home.is_some()
+                    && self.client.state.offload_provider.is_none()
+                    && self.client.effective_model_offload_enabled() =>
+            {
+                OffloadSelection::Unreadable("The configured offload provider is missing.".into())
+            }
+            Ok(None) => OffloadSelection::Configured,
+            Err(err) => OffloadSelection::Unreadable(
+                format!("Could not read the Hydex offload model selection: {err}").into(),
+            ),
+        };
+        self.local_offload_context = OnceLock::new();
+        // The SwissAI gateway does not forward Responses input token counting.
+        self.local_input_token_count_unsupported.store(
+            matches!(
+                self.client.offload_selection,
+                OffloadSelection::SwissAi { .. }
+            ),
+            Ordering::Relaxed,
+        );
+    }
+
+    pub(crate) fn new_compaction_session(&self) -> Self {
+        self.client.new_session_with_pinned_offload()
+    }
+
     /// Keep the connection and routing state while forcing the next request to send full input.
     pub(crate) fn discard_websocket_continuation(&mut self, reason: &'static str) {
         self.websocket_session.last_response_rx = None;
@@ -2379,6 +2500,26 @@ impl ModelClientSession {
         self.client.full_local_offload_enabled()
     }
 
+    /// Lets an ordinary local sampling attempt return to the turn's compaction loop.
+    pub(crate) fn set_local_sampling_budget(
+        &mut self,
+        enabled: bool,
+        auto_compact_limit: Option<i64>,
+    ) {
+        self.local_sampling_budget = enabled.then(|| LocalSamplingBudget {
+            auto_compact_limit,
+            rejected_input_tokens: OnceLock::new(),
+        });
+    }
+
+    pub(crate) fn rejected_local_sampling_tokens(&self) -> Option<i64> {
+        self.local_sampling_budget
+            .as_ref()?
+            .rejected_input_tokens
+            .get()
+            .copied()
+    }
+
     pub(crate) async fn effective_local_offload_context(
         &self,
         configured_fallback: &ModelOffloadContextConfig,
@@ -2386,12 +2527,18 @@ impl ModelClientSession {
         if let Some(context) = self.local_offload_context.get() {
             return *context;
         }
-        let context = self
-            .client
-            .discover_local_offload_context()
-            .await
-            .map(|advertised| advertised.apply_over(*configured_fallback))
-            .unwrap_or(*configured_fallback);
+        let context = match &self.client.offload_selection {
+            OffloadSelection::SwissAi { model, .. } => ModelOffloadContextConfig {
+                context_window: Some(model.context_window),
+                ..*configured_fallback
+            },
+            _ => self
+                .client
+                .discover_local_offload_context()
+                .await
+                .map(|advertised| advertised.apply_over(*configured_fallback))
+                .unwrap_or(*configured_fallback),
+        };
         let _ = self.local_offload_context.set(context);
         self.local_offload_context.get().copied().unwrap_or(context)
     }
@@ -2400,6 +2547,9 @@ impl ModelClientSession {
         &self,
         configured_fallback: &ModelOffloadContextConfig,
     ) -> CodexResult<ModelOffloadContextConfig> {
+        if let OffloadSelection::Unreadable(err) = &self.client.offload_selection {
+            return Err(CodexErr::InvalidRequest(err.to_string()));
+        }
         let context = self
             .effective_local_offload_context(configured_fallback)
             .await;
@@ -2417,14 +2567,17 @@ impl ModelClientSession {
         self.local_offload_context
             .get()
             .and_then(|context| context.context_window)
-            .or(self.client.state.offload_context.context_window)
+            .or_else(|| match self.client.offload_selection {
+                OffloadSelection::SwissAi { model, .. } => Some(model.context_window),
+                _ => self.client.state.offload_context.context_window,
+            })
     }
 
     pub(crate) fn effective_model_offload_compaction_policy(&self) -> ModelOffloadCompactionPolicy {
-        if self.local_offload_enabled_for_turns() && self.client.offload_ever_used() {
-            self.client.requested_model_offload_compaction_policy()
-        } else {
+        if self.primary_forced_for_responses_requests() {
             ModelOffloadCompactionPolicy::Primary
+        } else {
+            self.client.effective_model_offload_compaction_policy()
         }
     }
 
@@ -2455,15 +2608,11 @@ impl ModelClientSession {
         &self,
         responses_metadata: &CodexResponsesMetadata,
     ) -> u64 {
-        match self.route_for_responses_request(responses_metadata) {
-            ModelRequestRoute::Primary => self.client.state.provider.info().stream_max_retries(),
-            ModelRequestRoute::LocalOffload => {
-                self.client.state.offload_provider.as_ref().map_or_else(
-                    || self.client.state.provider.info().stream_max_retries(),
-                    |provider| provider.info().stream_max_retries(),
-                )
-            }
-        }
+        self.client
+            .provider_for_route(self.route_for_responses_request(responses_metadata))
+            .unwrap_or(&self.client.state.provider)
+            .info()
+            .stream_max_retries()
     }
 
     pub(crate) fn is_local_offload_route_for(
@@ -2905,21 +3054,18 @@ impl ResponsesHttpExecutor<'_> {
         // preflight, but detached memory, local compaction, and validator calls must use the same
         // endpoint-resolved context before they can send a request.
         let local_context = if route.is_local_offload() {
-            Some(
-                self.session
-                    .ok_or_else(|| {
-                        CodexErr::InvalidRequest(
-                            "Local offload requires a foreground session.".to_string(),
-                        )
-                    })?
-                    .require_local_offload_context(&self.client.state.offload_context)
-                    .await?,
-            )
+            let session = self.session.ok_or_else(|| {
+                CodexErr::InvalidRequest("Local offload requires a foreground session.".to_string())
+            })?;
+            let context = session
+                .require_local_offload_context(&self.client.state.offload_context)
+                .await?;
+            Some((session, context))
         } else {
             None
         };
         let local_stream_max_bytes =
-            local_context.map(|context| local_output_stream_max_bytes(context.context_window));
+            local_context.map(|(_, context)| local_output_stream_max_bytes(context.context_window));
         let provider = self.client.provider_for_route(route)?;
         let model_override = self
             .client
@@ -2977,7 +3123,8 @@ impl ResponsesHttpExecutor<'_> {
                 pending_retry,
             )
             .map_err(|error| self.client.state.provider.map_api_error(error))?;
-            let include_installation_id = request_auth_context.auth_header_attached;
+            let include_installation_id =
+                !route.is_local_offload() && request_auth_context.auth_header_attached;
             let (request_telemetry, sse_telemetry) = ModelClientSession::build_streaming_telemetry(
                 session_telemetry,
                 request_auth_context,
@@ -3087,17 +3234,42 @@ impl ResponsesHttpExecutor<'_> {
             } else {
                 None
             };
-            if let Some(local_context) = local_context {
-                ensure_local_request_fits_effective_context(&request, local_context)?;
+            let unbounded_input = tool_metadata::bounded_input(&request, &request.input)
+                .map(|input| std::mem::replace(&mut request.input, input));
+            if let Some((session, context)) = local_context {
+                let input_tokens = count_local_input_tokens(
+                    &client_setup.api_provider,
+                    client_setup.api_auth.as_ref(),
+                    &transport,
+                    &request,
+                    &session.local_input_token_count_unsupported,
+                )
+                .await;
+                if let Some(input_tokens) = input_tokens
+                    && matches!(
+                        responses_metadata.request_kind,
+                        Some(CodexResponsesRequestKind::Turn)
+                    )
+                    && let Some(budget) = session.local_sampling_budget.as_ref()
+                    && (budget
+                        .auto_compact_limit
+                        .is_some_and(|limit| input_tokens >= limit)
+                        || context
+                            .effective_context_window()
+                            .is_some_and(|limit| input_tokens > limit))
+                {
+                    let _ = budget.rejected_input_tokens.set(input_tokens);
+                    return Err(CodexErr::ContextWindowExceeded);
+                }
+                ensure_local_request_fits_effective_context(&request, context, input_tokens)?;
+            }
+            if let Some(original) = unbounded_input
+                && let Some(recorder) = &self.client.executed_tool_calls
+            {
+                recorder.invalidate_wire_inventory_loss(&original, &request.input);
             }
             let inference_trace_attempt = inference_trace.start_attempt();
             inference_trace_attempt.add_request_headers(&mut options.extra_headers);
-            if let Some(input) = tool_metadata::bounded_input(&request, &request.input) {
-                if let Some(recorder) = &self.client.executed_tool_calls {
-                    recorder.invalidate_wire_inventory_loss(&request.input, &input);
-                }
-                request.input = input;
-            }
             let client = ApiResponsesClient::new(
                 transport,
                 with_default_stream_exclusions(client_setup.api_provider),
@@ -3857,15 +4029,23 @@ impl ModelClientSession {
 fn ensure_local_request_fits_effective_context(
     request: &ResponsesApiRequest,
     local_context: ModelOffloadContextConfig,
+    input_tokens: Option<i64>,
 ) -> CodexResult<()> {
     let Some(effective_context_window) = local_context.effective_context_window() else {
         return Ok(());
     };
-    let serialized = serde_json::to_string(request)?;
-    let estimated_tokens = i64::try_from(approx_token_count(&serialized)).unwrap_or(i64::MAX);
-    if estimated_tokens > effective_context_window {
+    let counted_by_provider = input_tokens.is_some();
+    let input_tokens = match input_tokens {
+        Some(input_tokens) => input_tokens,
+        None => {
+            let serialized = serde_json::to_string(request)?;
+            i64::try_from(approx_token_count(&serialized)).unwrap_or(i64::MAX)
+        }
+    };
+    if input_tokens > effective_context_window {
         warn!(
-            estimated_tokens,
+            input_tokens,
+            counted_by_provider,
             effective_context_window,
             "refusing local request that exceeds the endpoint-resolved effective context window"
         );

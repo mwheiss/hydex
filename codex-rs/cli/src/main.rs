@@ -70,6 +70,7 @@ mod mcp_cmd;
 mod mcp_login;
 mod migrate_nfs_db;
 mod migrate_rollouts;
+mod offload_model_cmd;
 mod plugin_cmd;
 mod queue_cmd;
 mod remote_control_cmd;
@@ -169,6 +170,9 @@ enum Subcommand {
 
     /// Manage external MCP servers for Codex.
     Mcp(McpCli),
+
+    /// List or select the model used by Hydex offload.
+    OffloadModel(offload_model_cmd::OffloadModelCli),
 
     /// Manage Codex plugins.
     Plugin(PluginCli),
@@ -1297,6 +1301,14 @@ async fn dispatch_cli(
             let loader_overrides =
                 loader_overrides_for_profile(interactive.config_profile_v2.as_ref())?;
             mcp_cli.run(loader_overrides).await?;
+        }
+        Some(Subcommand::OffloadModel(command)) => {
+            reject_remote_mode_for_subcommand(
+                root_remote.as_deref(),
+                root_remote_auth_token_env.as_deref(),
+                "offload-model",
+            )?;
+            command.run(&find_codex_home()?)?;
         }
         Some(Subcommand::Plugin(plugin_cli)) => {
             reject_remote_mode_for_subcommand(
@@ -2445,6 +2457,7 @@ fn unsupported_subcommand_name_for_strict_config(
         }
         Some(Subcommand::RemoteControl(remote_control)) => Some(remote_control.subcommand_name()),
         Some(Subcommand::Mcp(_)) => Some("mcp"),
+        Some(Subcommand::OffloadModel(_)) => Some("offload-model"),
         Some(Subcommand::Plugin(_)) => Some("plugin"),
         Some(Subcommand::MigrateRollouts(_)) => Some("migrate-rollouts"),
         Some(Subcommand::MigrateNfsDb(_)) => Some("migrate-nfs-db"),

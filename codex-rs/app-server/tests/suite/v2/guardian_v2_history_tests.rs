@@ -192,7 +192,7 @@ async fn guardians_retain_evidence_after_compaction_and_resume(
                                 }),
                                 responses::ev_completed("compact"),
                             ]
-                        } else if request["model"] == "gpt-5.6-luna" {
+                        } else if request["model"] == "gpt-6-luna" {
                             luna_response(&classifier, request).await
                         } else if request["client_metadata"]["x-openai-subagent"] == "guardian" {
                             review_requests
@@ -276,7 +276,7 @@ async fn guardians_retain_evidence_after_compaction_and_resume(
     let config = load_default_config_for_test(&codex_home).await;
     let models = [
         (MODEL, parent_hash),
-        ("gpt-5.6-luna", luna_hash),
+        ("gpt-6-luna", luna_hash),
         ("codex-auto-review", reviewer_hash),
         ("resumed-parent", Some("matching")),
     ]

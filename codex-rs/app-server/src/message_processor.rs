@@ -1279,6 +1279,14 @@ impl MessageProcessor {
                 .read(params)
                 .await
                 .map(|response| Some(response.into())),
+            ClientRequest::HydexOffloadModelsRead { .. } => self
+                .config_processor
+                .offload_models(/*select*/ None)
+                .map(|response| Some(response.into())),
+            ClientRequest::HydexOffloadModelSelect { params, .. } => self
+                .config_processor
+                .offload_models(Some(&params.id))
+                .map(|response| Some(ClientResponsePayload::HydexOffloadModelSelect(response))),
             ClientRequest::WindowsSandboxReadiness { .. } => {
                 self.windows_sandbox_processor
                     .windows_sandbox_readiness(&request_id)

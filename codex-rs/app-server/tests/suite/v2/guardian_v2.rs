@@ -423,7 +423,7 @@ async fn parent_response(
             }),
             responses::ev_completed("root-compaction"),
         ]
-    } else if request["model"] == "gpt-5.6-luna" {
+    } else if request["model"] == "gpt-6-luna" {
         luna_response(&state, request).await
     } else if request
         .pointer("/client_metadata/x-openai-subagent")

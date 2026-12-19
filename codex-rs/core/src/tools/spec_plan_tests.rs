@@ -1559,6 +1559,7 @@ async fn catalog_miss_discovers_deferred_client_tools_without_mcp() {
         registry,
         vec![],
         &Default::default(),
+        ToolWireTarget::Primary,
     ));
     plan.assert_visible_contains(&["tool_search"]);
     plan.assert_visible_lacks(&["client"]);

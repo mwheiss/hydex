@@ -132,7 +132,6 @@ struct CoreToolPlanContext<'a> {
     wait_for_environment_tool_config: Option<&'a Arc<crate::WaitForEnvironmentToolConfig>>,
     default_agent_type_description: &'a str,
     wait_agent_timeouts: WaitAgentTimeoutOptions,
-    deferred_tool_search_enabled: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -255,7 +254,8 @@ pub(crate) fn build_tool_router_for_wire(
         );
     }
     // Don't replace a client search function just to defer tools we can expose directly.
-    let can_defer_tools = deferred_tool_search_enabled && tool_search_enabled(model_info, &registry)
+    let can_defer_tools = deferred_tool_search_enabled
+        && tool_search_enabled(model_info, &registry)
         && !dynamic_tools.iter().any(|tool| match tool {
             DynamicToolSpec::Function(tool) => tool.name == TOOL_SEARCH_TOOL_NAME,
             DynamicToolSpec::Namespace(namespace) => namespace.name == TOOL_SEARCH_TOOL_NAME,
@@ -271,7 +271,6 @@ pub(crate) fn build_tool_router_for_wire(
         wait_for_environment_tool_config: wait_for_environment_tool_config.as_ref(),
         default_agent_type_description: &default_agent_type_description,
         wait_agent_timeouts: wait_agent_timeout_options(turn_context),
-        deferred_tool_search_enabled,
     };
     add_core_tool_sources(&context, &mut registry);
 
@@ -504,7 +503,8 @@ pub(crate) fn build_core_tool_registry(
     let mut registry = ToolRegistry::default();
     let context = CoreToolPlanContext {
         tool_policy: &Default::default(),
-        can_defer_tools: tool_search_enabled(model_info, &registry),
+        can_defer_tools: deferred_tool_search_enabled(turn_context, model_info, wire_target)
+            && tool_search_enabled(model_info, &registry),
         turn_context,
         model_info,
         environments,
@@ -513,11 +513,6 @@ pub(crate) fn build_core_tool_registry(
         wait_for_environment_tool_config,
         default_agent_type_description: &default_agent_type_description,
         wait_agent_timeouts: wait_agent_timeout_options(turn_context),
-        deferred_tool_search_enabled: deferred_tool_search_enabled(
-            turn_context,
-            model_info,
-            wire_target,
-        ),
     };
     add_core_tool_sources(&context, &mut registry);
     registry
@@ -1473,16 +1468,17 @@ fn register_code_mode_executors(
         // Deferred tools need an execution route, but the prompt only describes how
         // to discover them. Direct tools already carry their JavaScript declarations.
         if tool.exposure != ToolExposure::Deferred
-            && !is_directly_visible(turn_context, model_info, tool)
+            && !is_directly_visible(turn_context, model_info, tool, wire_target)
         {
             exec_prompt_tool_specs.push(Arc::clone(&spec));
         }
         code_mode_nested_tool_specs.push((spec, tool.cached_runtime().cloned()));
     }
 
-    let deferred_tool_discovery = if deferred_tool_search_enabled && code_mode_nested_tool_specs
-        .iter()
-        .any(|(spec, _)| matches!(spec.as_ref(), ToolSpec::ToolSearch { .. }))
+    let deferred_tool_discovery = if deferred_tool_search_enabled
+        && code_mode_nested_tool_specs
+            .iter()
+            .any(|(spec, _)| matches!(spec.as_ref(), ToolSpec::ToolSearch { .. }))
     {
         codex_code_mode::DeferredToolDiscovery::RankedSearch
     } else {

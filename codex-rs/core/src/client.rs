@@ -558,7 +558,14 @@ struct LocalSamplingBudget {
 /// Executes HTTP Responses requests without owning a turn's WebSocket state.
 pub(crate) struct ResponsesHttpExecutor<'a> {
     client: &'a ModelClient,
-    session: Option<&'a ModelClientSession>,
+    local: Option<LocalHttpRequest<'a>>,
+}
+
+struct LocalHttpRequest<'a> {
+    context: ModelOffloadContextConfig,
+    input_token_count_unsupported: &'a AtomicBool,
+    sampling_budget: Option<&'a LocalSamplingBudget>,
+    temperature: Option<f64>,
 }
 
 #[derive(Debug, Clone)]
@@ -1642,6 +1649,7 @@ impl ModelClient {
         include_internal: bool,
     ) -> Result<ResponsesApiRequest> {
         let mut request = self.build_responses_request_base(
+            ModelRequestRoute::Primary,
             self.state.provider.info(),
             /*model_override*/ None,
             prompt,
@@ -1663,6 +1671,7 @@ impl ModelClient {
     #[allow(clippy::too_many_arguments)]
     fn build_responses_request_base(
         &self,
+        route: ModelRequestRoute,
         provider_info: &ModelProviderInfo,
         model_override: Option<&str>,
         prompt: &Prompt,
@@ -1676,7 +1685,7 @@ impl ModelClient {
     ) -> Result<ResponsesApiRequest> {
         // Offload uses the portable Responses wire format. Keep the owning
         // model's metadata and canonical history unchanged for primary requests.
-        let local_wire_model = (!include_codex_metadata).then(|| {
+        let local_wire_model = route.is_local_offload().then(|| {
             let mut model = model_info.clone();
             model.use_responses_lite = false;
             model.supports_reasoning_effort_updates = false;
@@ -2481,14 +2490,7 @@ impl<'a> ResponsesHttpExecutor<'a> {
     pub(crate) fn new(client: &'a ModelClient) -> Self {
         Self {
             client,
-            session: None,
-        }
-    }
-
-    fn new_for_session(session: &'a ModelClientSession) -> Self {
-        Self {
-            client: &session.client,
-            session: Some(session),
+            local: None,
         }
     }
 }
@@ -3061,26 +3063,15 @@ impl ResponsesHttpExecutor<'_> {
         responses_metadata: &CodexResponsesMetadata,
         inference_trace: &InferenceTraceContext,
     ) -> Result<OpenedModelResponse> {
-        // Background compaction stays on the primary route; foreground HTTP preserves its session override.
-        let route = self.session.map_or(ModelRequestRoute::Primary, |session| {
-            session.route_for_responses_request(responses_metadata)
-        });
-        // Keep this at the shared local HTTP boundary: normal turns have richer compaction
-        // preflight, but detached memory, local compaction, and validator calls must use the same
-        // endpoint-resolved context before they can send a request.
-        let local_context = if route.is_local_offload() {
-            let session = self.session.ok_or_else(|| {
-                CodexErr::InvalidRequest("Local offload requires a foreground session.".to_string())
-            })?;
-            let context = session
-                .require_local_offload_context(&self.client.state.offload_context)
-                .await?;
-            Some((session, context))
+        let route = if self.local.is_some() {
+            ModelRequestRoute::LocalOffload
         } else {
-            None
+            ModelRequestRoute::Primary
         };
-        let local_stream_max_bytes =
-            local_context.map(|(_, context)| local_output_stream_max_bytes(context.context_window));
+        let local_stream_max_bytes = self
+            .local
+            .as_ref()
+            .map(|local| local_output_stream_max_bytes(local.context.context_window));
         let provider = self.client.provider_for_route(route)?;
         let model_override = self
             .client
@@ -3161,6 +3152,7 @@ impl ResponsesHttpExecutor<'_> {
                 .await;
 
             let mut request = self.client.build_responses_request_base(
+                route,
                 provider.info(),
                 model_override.as_deref(),
                 prompt,
@@ -3169,13 +3161,14 @@ impl ResponsesHttpExecutor<'_> {
                 sampling.reasoning_summary,
                 sampling.service_tier.clone(),
                 responses_metadata,
-                self.session.and_then(|session| {
-                    session.local_helper_temperature_for_request(route, responses_metadata)
-                }),
+                self.local.as_ref().and_then(|local| local.temperature),
                 include_internal,
             )?;
             if !route.is_local_offload() {
-                request.client_metadata = Some(responses_metadata.client_metadata(&self.client.state.originator, include_internal));
+                request.client_metadata = Some(
+                    responses_metadata
+                        .client_metadata(&self.client.state.originator, include_internal),
+                );
             }
             if self.client.uses_codex_backend(client_setup.auth.as_ref()) {
                 request.request_country = responses_metadata.request_country.clone();
@@ -3261,13 +3254,14 @@ impl ResponsesHttpExecutor<'_> {
             };
             let unbounded_input = tool_metadata::bounded_input(&request, &request.input)
                 .map(|input| std::mem::replace(&mut request.input, input));
-            if let Some((session, context)) = local_context {
+            if let Some(local) = &self.local {
+                let context = local.context;
                 let input_tokens = count_local_input_tokens(
                     &client_setup.api_provider,
                     client_setup.api_auth.as_ref(),
                     &transport,
                     &request,
-                    &session.local_input_token_count_unsupported,
+                    local.input_token_count_unsupported,
                 )
                 .await;
                 if let Some(input_tokens) = input_tokens
@@ -3275,7 +3269,7 @@ impl ResponsesHttpExecutor<'_> {
                         responses_metadata.request_kind,
                         Some(CodexResponsesRequestKind::Turn)
                     )
-                    && let Some(budget) = session.local_sampling_budget.as_ref()
+                    && let Some(budget) = local.sampling_budget
                     && (budget
                         .auto_compact_limit
                         .is_some_and(|limit| input_tokens >= limit)
@@ -3330,10 +3324,12 @@ impl ResponsesHttpExecutor<'_> {
                         interceptors,
                         continuation: None,
                         http_completed,
-                        local_mapping: local_stream_max_bytes.map(|output_byte_limit| LocalResponseMapping {
-                            provider: Arc::clone(provider),
-                            tool_names: local_tool_names,
-                            output_byte_limit,
+                        local_mapping: local_stream_max_bytes.map(|output_byte_limit| {
+                            LocalResponseMapping {
+                                provider: Arc::clone(provider),
+                                tool_names: local_tool_names,
+                                output_byte_limit,
+                            }
                         }),
                     });
                 }
@@ -3453,6 +3449,7 @@ impl ModelClientSession {
             )
             .map_err(|error| self.client.state.provider.map_api_error(error))?;
             let mut request = self.client.build_responses_request_base(
+                ModelRequestRoute::Primary,
                 self.client.state.provider.info(),
                 /*model_override*/ None,
                 prompt,
@@ -3978,19 +3975,39 @@ impl ModelClientSession {
                     }
                 }
 
-                ResponsesHttpExecutor::new_for_session(self)
-                    .stream_responses_http(
-                        &mut self.turn_state,
-                        /*expected_auth_owner*/ None,
-                        self.client.event_sender.as_ref(),
-                        prompt,
-                        model_info,
-                        session_telemetry,
-                        sampling,
-                        responses_metadata,
-                        inference_trace,
-                    )
-                    .await
+                // Resolve the endpoint context for every local HTTP request, including
+                // detached memory, compaction, and validation. Keep the HTTP turn
+                // state available separately for sticky routing and transport reuse.
+                let local = if route.is_local_offload() {
+                    let context = self
+                        .require_local_offload_context(&self.client.state.offload_context)
+                        .await?;
+                    Some(LocalHttpRequest {
+                        context,
+                        input_token_count_unsupported: &self.local_input_token_count_unsupported,
+                        sampling_budget: self.local_sampling_budget.as_ref(),
+                        temperature: self
+                            .local_helper_temperature_for_request(route, responses_metadata),
+                    })
+                } else {
+                    None
+                };
+                ResponsesHttpExecutor {
+                    client: &self.client,
+                    local,
+                }
+                .stream_responses_http(
+                    &mut self.turn_state,
+                    /*expected_auth_owner*/ None,
+                    self.client.event_sender.as_ref(),
+                    prompt,
+                    model_info,
+                    session_telemetry,
+                    sampling,
+                    responses_metadata,
+                    inference_trace,
+                )
+                .await
             }
         }
     }

@@ -1131,17 +1131,13 @@ async fn responses_request_includes_internal_metadata_for_provider_grant_or_firs
         for responses_lite in [false, true] {
             let mut model = test_model_info();
             model.use_responses_lite = responses_lite;
-            let request = client.build_responses_request_for_provider(
-                client.state.provider.info(),
-                /*model_override*/ None,
+            let request = client.build_responses_request(
                 &prompt,
                 &model,
                 /*effort*/ None,
                 codex_protocol::config_types::ReasoningSummary::None,
                 /*service_tier*/ None,
                 &responses_metadata,
-                /*include_codex_metadata*/ true,
-                /*temperature*/ None,
                 include_internal,
             )?;
             let expected_input = if allowed {
@@ -1355,9 +1351,7 @@ fn websocket_incremental_reuse_tracks_raw_result_metadata() -> anyhow::Result<()
             .state
             .provider
             .include_internal_metadata(&api_provider);
-        let previous = client.build_responses_request_for_provider(
-            client.state.provider.info(),
-            /*model_override*/ None,
+        let previous = client.build_responses_request(
             &Prompt {
                 input: vec![previous_output],
                 ..Default::default()
@@ -1367,8 +1361,6 @@ fn websocket_incremental_reuse_tracks_raw_result_metadata() -> anyhow::Result<()
             codex_protocol::config_types::ReasoningSummary::None,
             /*service_tier*/ None,
             &responses_metadata,
-            /*include_codex_metadata*/ true,
-            /*temperature*/ None,
             include_internal,
         )?;
         let follow_up = ResponseItem::from(ResponseInputItem::FunctionCallOutput {
@@ -1575,9 +1567,7 @@ fn prefix_ids_track_thread_and_payload(responses_lite: bool) -> anyhow::Result<(
         ..Default::default()
     };
     let build = |client: &ModelClient, prompt: &Prompt| {
-        client.build_responses_request_for_provider(
-            client.state.provider.info(),
-            /*model_override*/ None,
+        client.build_responses_request(
             prompt,
             &model,
             /*effort*/ None,
@@ -1590,8 +1580,6 @@ fn prefix_ids_track_thread_and_payload(responses_lite: bool) -> anyhow::Result<(
                 /*parent_thread_id*/ None,
                 TestCodexResponsesRequestKind::Turn,
             ),
-            /*include_codex_metadata*/ true,
-            /*temperature*/ None,
             /*include_internal*/ true,
         )
     };
@@ -1671,9 +1659,7 @@ fn websocket_continuation_reset_reason_survives_failed_reconnect_and_turn_bounda
     ] {
         let client = test_model_client(SessionSource::Cli);
         let request = client
-            .build_responses_request_for_provider(
-                client.state.provider.info(),
-                /*model_override*/ None,
+            .build_responses_request(
                 &Prompt::default(),
                 &test_model_info(),
                 /*effort*/ None,
@@ -1686,8 +1672,6 @@ fn websocket_continuation_reset_reason_survives_failed_reconnect_and_turn_bounda
                     /*parent_thread_id*/ None,
                     TestCodexResponsesRequestKind::Turn,
                 ),
-                /*include_codex_metadata*/ true,
-                /*temperature*/ None,
                 /*include_internal*/ true,
             )
             .expect("build continuation request");
@@ -1722,9 +1706,7 @@ fn reasoning_effort_in_request(
 ) -> ReasoningEffort {
     let client = test_model_client(session_source);
     client
-        .build_responses_request_for_provider(
-            client.state.provider.info(),
-            /*model_override*/ None,
+        .build_responses_request(
             &Prompt::default(),
             model_info,
             Some(effort),
@@ -1737,8 +1719,6 @@ fn reasoning_effort_in_request(
                 /*parent_thread_id*/ None,
                 TestCodexResponsesRequestKind::Turn,
             ),
-            /*include_codex_metadata*/ true,
-            /*temperature*/ None,
             /*include_internal*/ true,
         )
         .expect("build responses request")
@@ -4232,9 +4212,9 @@ async fn local_offload_responses_request_omits_codex_control_plane_metadata() {
         .into(),
         ..Prompt::default()
     };
-    let options = ResponsesHttpExecutor::new_for_session(&client_session)
+    let options = ResponsesHttpExecutor::new(&client_session.client)
         .build_responses_options(
-            &client_session.turn_state,
+            &client_session.turn_state.token,
             &responses_metadata,
             Compression::None,
             /*use_responses_lite*/ false,
@@ -4245,7 +4225,8 @@ async fn local_offload_responses_request_omits_codex_control_plane_metadata() {
     model_info.use_responses_lite = true;
     model_info.supports_reasoning_effort_updates = true;
     let request = client
-        .build_responses_request_for_provider(
+        .build_responses_request_base(
+            route,
             provider.info(),
             model_override.as_deref(),
             &prompt,
@@ -4254,7 +4235,6 @@ async fn local_offload_responses_request_omits_codex_control_plane_metadata() {
             codex_protocol::config_types::ReasoningSummary::Auto,
             /*service_tier*/ None,
             &responses_metadata,
-            !route.is_local_offload(),
             None,
             !route.is_local_offload(),
         )
@@ -4518,9 +4498,9 @@ async fn guardian_auto_review_local_route_omits_codex_control_plane_metadata() {
     let route = client.route_for_responses_request(&responses_metadata);
 
     assert!(route.is_local_offload());
-    let options = ResponsesHttpExecutor::new_for_session(&client_session)
+    let options = ResponsesHttpExecutor::new(&client_session.client)
         .build_responses_options(
-            &client_session.turn_state,
+            &client_session.turn_state.token,
             &responses_metadata,
             Compression::None,
             /*use_responses_lite*/ false,
@@ -4696,7 +4676,8 @@ async fn request_model_for_metadata(
         .expect("provider configured");
     let model_override = client.model_override_for_request(route, Some(responses_metadata));
     client
-        .build_responses_request_for_provider(
+        .build_responses_request_base(
+            route,
             provider.info(),
             model_override.as_deref(),
             &Prompt::default(),
@@ -4705,7 +4686,6 @@ async fn request_model_for_metadata(
             codex_protocol::config_types::ReasoningSummary::Auto,
             /*service_tier*/ None,
             responses_metadata,
-            !route.is_local_offload(),
             None,
             !route.is_local_offload(),
         )
@@ -4795,7 +4775,8 @@ async fn local_memory_consolidation_turn_uses_memory_temperature() {
         let model_override = client.model_override_for_request(route, Some(&responses_metadata));
 
         let request = client
-            .build_responses_request_for_provider(
+            .build_responses_request_base(
+                route,
                 provider.info(),
                 model_override.as_deref(),
                 &Prompt::default(),
@@ -4804,7 +4785,6 @@ async fn local_memory_consolidation_turn_uses_memory_temperature() {
                 codex_protocol::config_types::ReasoningSummary::Auto,
                 /*service_tier*/ None,
                 &responses_metadata,
-                !route.is_local_offload(),
                 session.local_helper_temperature_for_request(route, &responses_metadata),
                 !route.is_local_offload(),
             )
@@ -4977,7 +4957,8 @@ async fn prompt_temperature_override_takes_precedence_over_helper_temperature() 
     };
 
     let request = client
-        .build_responses_request_for_provider(
+        .build_responses_request_base(
+            route,
             provider.info(),
             model_override.as_deref(),
             &prompt,
@@ -4986,7 +4967,6 @@ async fn prompt_temperature_override_takes_precedence_over_helper_temperature() 
             codex_protocol::config_types::ReasoningSummary::Auto,
             /*service_tier*/ None,
             &responses_metadata,
-            !route.is_local_offload(),
             session.local_helper_temperature_for_request(route, &responses_metadata),
             !route.is_local_offload(),
         )

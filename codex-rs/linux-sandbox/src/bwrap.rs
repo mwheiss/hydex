@@ -891,11 +891,11 @@ pub(crate) fn create_filesystem_plan(
         reopened_paths.extend(readable_descendants.iter().cloned());
         append_unreadable_root_args(&mut bwrap_args, &unreadable_root, &reopened_paths)?;
         for root in readable_descendants {
-            bwrap_args.args.push("--ro-bind".to_string());
-            bwrap_args.args.push(path_to_string(&root));
-            bwrap_args.args.push(path_to_string(&root));
+            bwrap_args
+                .mounts
+                .push(Op::Read(Source::Path(root.clone())).at(&root));
             finish_bind(
-                &mut bwrap_args.args,
+                &mut bwrap_args.mounts,
                 &mut bwrap_args.proc_self_fd_access,
                 &root,
                 &daemon_directories,

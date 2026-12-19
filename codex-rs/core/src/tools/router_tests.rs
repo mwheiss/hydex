@@ -414,6 +414,7 @@ fn build_tool_call_resolves_mcp_resource_namespace_after_model_switch() -> anyho
             /*exec_definitions*/ None,
             /*tool_namespaces_info*/ None,
             &[],
+            ToolWireTarget::Primary,
         );
         let call = router
             .build_tool_call(ResponseItem::FunctionCall {
